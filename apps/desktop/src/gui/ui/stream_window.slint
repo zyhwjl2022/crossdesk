@@ -4,7 +4,7 @@ import { ScrollView, Slider } from "std-widgets.slint";
 import { SettingsSelect } from "settings_controls.slint";
 import { RemoteCursor, AdjustedPointer } from "remote_cursor.slint";
 import { EndpointPopup } from "detail_popup.slint";
-import { FontAwesomeIcons, IconButton, PrimaryButton, SecondaryButton, DialogSurface, ImGuiFontStyle, ControlStyle, ButtonStyle, ScrollingText, HoverTooltip } from "common.slint";
+import { FontAwesomeIcons, IconButton, PrimaryButton, SecondaryButton, DialogSurface, ImGuiFontStyle, ControlStyle, ButtonStyle, ScrollingText, HoverTooltip, ToggleSwitch } from "common.slint";
 
 export struct FileTransferEntry {
     name: string,
@@ -71,6 +71,7 @@ export global StreamStrings {
     in-out property <string> stats-in: "In";
     in-out property <string> stats-out: "Out";
     in-out property <string> stats-loss-rate: "Loss Rate";
+    in-out property <string> stats-pin: "Pin network status";
     in-out property <string> display-fps-label: "Display FPS";
     in-out property <string> decode-fps-label: "Decode FPS";
     in-out property <string> target-fps-label: "Target FPS";
@@ -470,6 +471,9 @@ export component StreamWindow inherits Window {
         triggered => { root.fullscreen-transitioning = false; }
     }
     in property <bool> stats-visible: false;
+    // The pinned readout keeps showing after the panel is closed.
+    in-out property <bool> stats-pinned: false;
+    in property <string> stats-mini-text: "";
     in property <[NetworkStatsRow]> stats-rows;
     in property <string> stats-fps: "0";
     in property <string> stats-decode-fps: "—";
@@ -499,6 +503,7 @@ export component StreamWindow inherits Window {
     pure callback can-drop-file(data-transfer) -> bool;
     callback file-dropped(data-transfer);
     callback toggle-stats;
+    callback toggle-stats-pin;
     callback toggle-fullscreen;
     callback disconnect;
     callback stream-title-drag(int, length, length);
@@ -549,7 +554,7 @@ export component StreamWindow inherits Window {
     private property <length> stats-row-height: 18px;
     private property <length> stats-header-height: 18px;
     private property <length> stats-content-height:
-        root.stats-header-height + root.stats-rows.length * root.stats-row-height + 134px;
+        root.stats-header-height + root.stats-rows.length * root.stats-row-height + 162px;
     private property <length> stats-panel-height:
         min(root.stats-content-height + 16px, max(0px, video.height - root.control-toolbar-height - root.control-panel-gap));
     private property <length> stats-panel-y: root.control-panel-y(root.stats-panel-height);
@@ -1306,6 +1311,33 @@ export component StreamWindow inherits Window {
                 z: 16; shape: root.remote-cursor-active ? root.remote-cursor-shape : 0;
             }
 
+            // Pinned compact network readout. It draws no TouchArea, so
+            // remote clicks reach the session even under the pointer.
+            if root.stats-pinned: stats-mini := Rectangle {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                width: stats-mini-probe.preferred-width + 14px;
+                height: stats-mini-probe.preferred-height + 10px;
+                background: #ffffff4d;
+                border-radius: UiRadius.control;
+                z: 9;
+                stats-mini-probe := Text {
+                    visible: false;
+                    text: root.stats-mini-text;
+                    font-size: ImGuiFontStyle.small;
+                    font-weight: 500;
+                }
+                Text {
+                    x: 7px; y: 5px;
+                    width: parent.width - 14px;
+                    height: parent.height - 10px;
+                    text: root.stats-mini-text;
+                    color: #000000;
+                    font-size: ImGuiFontStyle.small;
+                    font-weight: 500;
+                }
+            }
+
             // Keep the toolbar anchor and hit area stable while the visual
             // capsule grows from the logo's docked edge.
             control := Rectangle {
@@ -1684,10 +1716,33 @@ export component StreamWindow inherits Window {
                         text: StreamStrings.stats-encoder + "\n" + StreamStrings.stats-decoder;
                         font-size: ImGuiFontStyle.small;
                     }
+                    // Pinning keeps the compact readout in the video corner
+                    // after this panel is closed.
+                    Rectangle {
+                        x: 0px;
+                        y: root.stats-header-height + root.stats-rows.length * stats-table.row-height
+                            + 92px;
+                        width: parent.width;
+                        height: 24px;
+                        Text {
+                            x: 8px; y: 0px;
+                            width: parent.width - 64px; height: parent.height;
+                            text: StreamStrings.stats-pin;
+                            color: #344054; font-size: ImGuiFontStyle.body;
+                            vertical-alignment: center;
+                        }
+                        ToggleSwitch {
+                            x: parent.width - self.width - 8px;
+                            y: (parent.height - self.height) / 2;
+                            checked <=> root.stats-pinned;
+                            toggled(value) => { root.toggle-stats-pin(); }
+                        }
+                    }
+
                     FlatSurface {
                         x: 0px;
                         y: root.stats-header-height + root.stats-rows.length * stats-table.row-height
-                            + 90px;
+                            + 118px;
                         width: parent.width; height: 44px;
                         background: #f7f9fc; border-radius: UiRadius.control;
                         outline-color: UiSurface.edge;

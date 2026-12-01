@@ -152,6 +152,10 @@ struct RemoteSession {
   std::atomic<bool> recent_connection_dirty_{false};
   bool rejoin_ = false;
   bool net_traffic_stats_button_pressed_ = false;
+  // Pinned readout: stays visible after the stats panel is closed and is
+  // persisted globally, so a new session inherits the last choice.
+  bool stats_pinned_ = false;
+  std::chrono::steady_clock::time_point last_mini_stats_refresh_{};
   bool enable_mouse_control_ = true;
   bool mouse_controller_is_started_ = false;
   bool audio_capture_button_pressed_ = true;

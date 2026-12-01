@@ -2758,6 +2758,14 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     view.session->net_traffic_stats_button_pressed_ =
         !view.session->net_traffic_stats_button_pressed_;
   });
+  stream->on_toggle_stats_pin([this, &view] {
+    auto& props = view.session;
+    props->stats_pinned_ = !props->stats_pinned_;
+    config_center_->SetNetworkStatusPinned(props->stats_pinned_);
+    props->last_mini_stats_refresh_ = {};
+    view.window->set_stats_pinned(props->stats_pinned_);
+    if (!props->stats_pinned_) view.window->set_stats_mini_text("");
+  });
   stream->on_toggle_fullscreen([this, &view] { ToggleStreamFullscreen(view); });
   stream->on_disconnect([this, &view] {
     if (FindRemoteSession(view.session->remote_id_) == view.session)
@@ -4245,6 +4253,8 @@ void GuiApplication::InitializeStreamWindow(StreamView& view) {
   stream->set_displays(view.display_model);
   stream->set_remote_resolutions(view.resolution_model);
   stream->set_stats_rows(view.stats_model);
+  view.session->stats_pinned_ = config_center_->IsNetworkStatusPinned();
+  stream->set_stats_pinned(view.session->stats_pinned_);
   BindStreamCallbacks(view);
   view.presenter.PrepareWindow(stream, [this, &view] {
     NotifyVideoFrameReady(*view.session);
@@ -4473,17 +4483,20 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   append_stats_row(localization::total[localization_language_index_],
                    net.total_inbound_stats, net.total_outbound_stats);
   ui::UpdateModelRows(*view.stats_model, std::move(stats_rows));
+  std::string resolution_text;
   {
     std::lock_guard lock(props->video_frame_mutex_);
-    stream->set_stats_resolution(UiText(FormatResolution(props->video_width_, props->video_height_)));
+    resolution_text = FormatResolution(props->video_width_, props->video_height_);
   }
+  stream->set_stats_resolution(UiText(resolution_text));
   const auto mode = props->traversal_mode_.load();
   const bool direct = mode == MiniRtcTraversalP2P &&
                       status == MiniRtcConnectionConnected;
-  stream->set_stats_connection_mode(UiText(mode == MiniRtcTraversalP2P
+  const std::string connection_mode_text = mode == MiniRtcTraversalP2P
       ? localization::connection_mode_direct[localization_language_index_]
       : mode == MiniRtcTraversalRelay
-          ? localization::connection_mode_relay[localization_language_index_] : "—"));
+          ? localization::connection_mode_relay[localization_language_index_] : "—";
+  stream->set_stats_connection_mode(UiText(connection_mode_text));
   stream->set_stats_local_endpoint(UiText(direct ? net.local_endpoint : ""));
   std::string remote_endpoint = direct ? net.remote_endpoint : "";
   const auto& session = props->lan_session_;
@@ -4495,13 +4508,16 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   stream->set_stats_remote_endpoint(UiText(remote_endpoint));
 
   stream->set_stats_fps(UiText(std::to_string(props->fps_)));
-  if (props->net_traffic_stats_button_pressed_) {
+  std::string decode_fps_text = "—";
+  if (props->net_traffic_stats_button_pressed_ || props->stats_pinned_) {
     const auto decoded = props->received_video_stats_.Get();
-    stream->set_stats_decode_fps(UiText(decoded.fps ? std::to_string(*decoded.fps) : "—"));
+    decode_fps_text = decoded.fps ? std::to_string(*decoded.fps) : "—";
+    stream->set_stats_decode_fps(UiText(decode_fps_text));
     stream->set_stats_target_fps(UiText(view.confirmed_frame_rate ? std::to_string(*view.confirmed_frame_rate) : "—"));
   }
   const auto now = std::chrono::steady_clock::now();
-  const bool show_latency = props->net_traffic_stats_button_pressed_ &&
+  const bool show_latency = (props->net_traffic_stats_button_pressed_ ||
+                             props->stats_pinned_) &&
                             status == MiniRtcConnectionConnected;
   const bool refresh_latency = show_latency &&
       (props->last_latency_refresh_ == std::chrono::steady_clock::time_point{} ||
@@ -4514,11 +4530,11 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     props->video_latency_snapshot_ = props->video_latency_->Get(now);
   }
   const auto& latency = props->video_latency_snapshot_;
-  stream->set_stats_video_latency(UiText(
-          latency ? std::to_string(
-                        static_cast<int>(std::lround(latency->average_ms))) +
-                        " ms"
-                  : "—"));
+  const std::string latency_text =
+      latency ? std::to_string(
+                    static_cast<int>(std::lround(latency->average_ms))) + " ms"
+              : "—";
+  stream->set_stats_video_latency(UiText(latency_text));
   const auto display_rtt = props->net_traffic_stats_.SmoothedRttMs(now);
   std::string connection_latency = "—";
   if (show_latency && display_rtt) {
@@ -4528,6 +4544,22 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
             : std::to_string(static_cast<int>(std::lround(*display_rtt))) + " ms";
   }
   stream->set_stats_connection_latency(UiText(connection_latency));
+  stream->set_stats_pinned(props->stats_pinned_);
+  if (props->stats_pinned_ &&
+      (props->last_mini_stats_refresh_ == std::chrono::steady_clock::time_point{} ||
+       now - props->last_mini_stats_refresh_ >= 500ms)) {
+    props->last_mini_stats_refresh_ = now;
+    const int language = localization_language_index_;
+    std::string mini = localization::total[language] + " ↑" +
+        FormatBitrate(net.total_inbound_stats.bitrate) + "  ↓" +
+        FormatBitrate(net.total_outbound_stats.bitrate);
+    mini += "\n" + localization::loss_rate[language] + " " +
+        FormatLossRate(net.video_inbound_stats.loss_rate) + "  " +
+        localization::video_latency[language] + " " + latency_text;
+    mini += "\n" + connection_mode_text + "  " + resolution_text + "  " +
+        localization::Literal("解码帧率", language) + " " + decode_fps_text;
+    stream->set_stats_mini_text(mini);
+  }
   if (refresh_latency) {
     LOG_DEBUG("Latency stats: remote={} video_ms={} video_samples={} video_endpoint={} "
               "rtt_raw_ms={} rtt_display_ms={}",

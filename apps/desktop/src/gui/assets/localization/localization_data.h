@@ -488,6 +488,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"隐私屏：已开启", {"隐私屏：已开启", "Privacy screen: on", "Приватный экран: включён", "隱私屏：已開啟", "プライバシー画面：オン", "개인정보 보호 화면: 켜짐", "Datenschutzbildschirm: ein", "Écran de confidentialité : activé", "Pantalla de privacidad: activada", "Tela de privacidade: ativada", "Gizlilik ekranı: açık", "מסך פרטיות: פועל"}},
   {"隐藏密码", {"隐藏密码", "Hide password", "Скрыть пароль", "隱藏密碼", "パスワードを隠す", "비밀번호 숨기기", "Passwort verbergen", "Masquer le mot de passe", "Ocultar contraseña", "Ocultar senha", "Parolayı gizle", "הסתרת הסיסמה"}},
   {"隐藏网络状态", {"隐藏网络状态", "Hide network status", "Скрыть состояние сети", "隱藏網路狀態", "ネットワークステータスを非表示にする", "네트워크 상태 숨기기", "Netzwerkstatus ausblenden", "Masquer l'état du réseau", "Ocultar estado de la red", "Ocultar status da rede", "Ağ durumunu gizle", "הסתרת מצב הרשת"}},
+  {"常驻显示", {"常驻显示", "Keep on screen", "Оставить на экране", "常駐顯示", "画面に常時表示", "화면에 상시 표시", "Auf dem Bildschirm halten", "Garder à l'écran", "Mantener en pantalla", "Manter na tela", "Ekranda tut", "להשאיר על המסך"}},
   {"需要密码", {"需要密码", "Password required", "Нужен пароль", "需要密碼", "パスワードが必要です", "비밀번호가 필요합니다", "Passwort erforderlich", "Mot de passe requis", "Se requiere contraseña", "Senha necessária", "Parola gerekli", "נדרשת סיסמה"}},
   {"静音", {"静音", "Mute", "Без звука", "靜音", "ミュート", "음소거", "Stumm", "Muet", "Silencio", "Mudo", "Sesi kapat", "השתקה"}},
   {"音频", {"音频", "Audio", "Аудио", "音訊", "オーディオ", "오디오", "Audio", "Audio", "Audio", "Áudio", "Ses", "שמע"}},

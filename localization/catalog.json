@@ -11620,6 +11620,20 @@
       "tr": "Ağ durumunu gizle",
       "he": "הסתרת מצב הרשת"
     },
+    "常驻显示": {
+      "zh-Hans": "常驻显示",
+      "en": "Keep on screen",
+      "ru": "Оставить на экране",
+      "zh-Hant": "常駐顯示",
+      "ja": "画面に常時表示",
+      "ko": "화면에 상시 표시",
+      "de": "Auf dem Bildschirm halten",
+      "fr": "Garder à l'écran",
+      "es": "Mantener en pantalla",
+      "pt-BR": "Manter na tela",
+      "tr": "Ekranda tut",
+      "he": "להשאיר על המסך"
+    },
     "需要密码": {
       "zh-Hans": "需要密码",
       "en": "Password required",
@@ -15694,6 +15708,7 @@
       "隐私屏：已开启",
       "隐藏密码",
       "隐藏网络状态",
+      "常驻显示",
       "需要密码",
       "静音",
       "音频",
