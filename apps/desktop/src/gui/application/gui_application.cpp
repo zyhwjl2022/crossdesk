@@ -1175,6 +1175,12 @@ struct GuiApplication::SlintUi {
   // native window independent. Only the wall instance ever uses gallery mode.
   slint::ComponentHandle<ui::MainWindow> main = ui::MainWindow::create();
   slint::ComponentHandle<ui::MainWindow> wall = ui::MainWindow::create();
+#if defined(_WIN32)
+  // Desktop connection shortcuts use IShellLink; other platforms keep the
+  // menu entry disabled instead of offering a dead action.
+  main->set_shortcut_supported(true);
+  wall->set_shortcut_supported(true);
+#endif
   auto& Window(bool gallery) { return gallery ? wall : main; }
   std::shared_ptr<slint::VectorModel<ui::ReleaseNoteBlock>>
       release_note_blocks_model =

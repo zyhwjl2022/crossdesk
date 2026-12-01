@@ -1010,6 +1010,7 @@ export component MainWindow inherits Window {
     in-out property <string> new-password-input: "";
     in-out property <bool> alias-open: false;
     // Desktop shortcut confirmation for one recent connection.
+    in property <bool> shortcut-supported: false;
     in-out property <bool> shortcut-open: false;
     private property <string> shortcut-device-name: "";
     private property <string> shortcut-device-id: "";
@@ -2174,7 +2175,7 @@ export component MainWindow inherits Window {
                                 items: [
                                     {label: GalleryStrings.texts[35], enabled: true},
                                     {label: GalleryStrings.texts[30], enabled: !connection.lan},
-                                    {label: UiStrings.shortcut-create, enabled: !connection.lan},
+                                    {label: UiStrings.shortcut-create, enabled: root.shortcut-supported && !connection.lan},
                                     {label: GalleryStrings.texts[95], enabled: true},
                                 ];
                                 item-icons: [FontAwesomeIcons.pen, FontAwesomeIcons.tags, FontAwesomeIcons.arrow-up-right-from-square, FontAwesomeIcons.trash-can];
