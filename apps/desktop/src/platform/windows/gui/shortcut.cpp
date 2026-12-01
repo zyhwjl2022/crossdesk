@@ -11,7 +11,7 @@
 #include <cwchar>
 #include <string>
 
-#include "executable_path.h"
+#include "platform/windows/executable_path.h"
 #include "rd_log.h"
 
 namespace crossdesk::platform {
