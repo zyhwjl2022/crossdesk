@@ -432,6 +432,25 @@ CreateDeviceShortcut(target_id, display_name, error) ->
 
 ---
 
+## 实施状态（2026-12-02）
+
+| 里程碑 | 提交 | 状态 |
+|--------|------|------|
+| ② 控制栏 5 秒自动收回 | `9902f8d7` | 已实现 |
+| ① Ctrl+Alt+F 全屏 | `8bda1711` | 已实现 |
+| ④ 常驻简化网络状态 | `f851e931`、`0cbcf827` | 已实现 |
+| ③ 桌面连接快捷方式 | `d281aa36`、`fc23ec5a`、`e9a1f407`、`7ec88780`、`f6b852b7` | 已实现 |
+| 文档与本地化 | 同上 | 已更新（`USER_GUIDE.md`、`gui-architecture.md`、12 语言） |
+
+编译门禁（GitHub Actions `build.yml`，提交 `f6b852b7`）：
+
+- **Windows x64 ✅ 通过**，产出 `crossdesk-win-x64-v1.7.8-20261202`（安装包）与 `crossdesk-win-x64-portable-v1.7.8-20261202`（便携版）。
+- **Linux amd64 / arm64 ✅ 通过**。
+- macOS：arm64 任务随工作流取消，x64 在 xmake 探测阶段因 runner 缺少 asio 失败（`ld: library 'asio' not found`），与本改动无关。
+- 新增的 Windows 专属单元均编译通过：`gui/shortcut.cpp`、`gui/pending_connect.cpp`、`input/keyboard/keyboard_capturer.cpp`、`app/main.cpp`。
+
+尚未完成（需在 Windows 真机上人工验收）：见附录 B 的 20 条手测；自动化测试未覆盖版本在此环境无法执行。
+
 ## 附录 B：Windows 真机验收清单（手测）
 
 构建：`xmake f -c -p windows -a x64 -m release --CROSSDESK_VERSION=<版本> --USE_CUDA=false -y && xmake b -vy crossdesk`
