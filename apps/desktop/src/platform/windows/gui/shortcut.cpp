@@ -152,8 +152,10 @@ ShortcutCreationResult CreateRemoteConnectionShortcut(
   }
   result.ok = true;
   result.path = shortcut_path;
-  LOG_INFO("Created connection shortcut: {}",
-           shortcut_path.u8string());
+  // The GUI target builds as C++20, where u8string() is char8_t and cannot be
+  // formatted as a narrow string. The device ID is enough to identify the
+  // request in the log.
+  LOG_INFO("Created connection shortcut for {}", remote_id);
   return result;
 }
 
