@@ -734,6 +734,38 @@ export component StreamWindow inherits Window {
     callback end-control-drag;
     pure callback is-local-control-area(length, length) -> bool;
     callback place-control-pointer(length, length) -> bool;
+    // Fold the expanded bar back into its capsule five seconds after the last
+    // interaction. Hovering the toolbar (or one of its menus and panels), a
+    // drag and a fullscreen transition all hold it open; leaving the toolbar
+    // restarts the countdown. Slint reports hover per element, so the pointer
+    // geometry also covers the padding between the buttons.
+    private property <bool> control-pointer-over-bar:
+        pointer.has-hover
+        && root.is-local-control-area(pointer.mouse-x, pointer.mouse-y);
+    private property <bool> control-bar-hovered:
+        root.control-pointer-over-bar
+        || root.control-surface-touch.has-hover
+        || display-button.has-hover
+        || (root.secure-attention-supported && shortcut-button.has-hover)
+        || mouse-button.has-hover
+        || (root.privacy-visible && privacy-button.has-hover)
+        || video-button.has-hover
+        || audio-button.has-hover
+        || file-button.has-hover
+        || stats-button.has-hover
+        || (root.fullscreen-enabled && minimize-button.has-hover)
+        || fullscreen-button.has-hover
+        || close-button.has-hover;
+    private property <bool> control-hold-open:
+        root.control-menu-open || root.modal-visible || root.stats-visible
+        || root.fullscreen-transitioning || root.control-drag-pending
+        || root.control-dragging || root.remote-pointer-active
+        || root.control-bar-hovered;
+    Timer {
+        interval: 5s;
+        running: root.control-expanded && !root.control-hold-open;
+        triggered => { root.control-expanded = false; }
+    }
     private property <bool> awaiting-control-hover;
     private property <length> native-target-x;
     private property <length> native-target-y;
@@ -1304,7 +1336,7 @@ export component StreamWindow inherits Window {
                 }
 
                 // Padding stays local; only the logo starts dragging.
-                TouchArea {
+                control-surface-touch := TouchArea {
                     x: root.control-surface-x - control.x;
                     width: root.control-surface-width;
                     mouse-cursor: default;
