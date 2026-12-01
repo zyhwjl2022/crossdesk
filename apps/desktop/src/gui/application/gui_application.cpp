@@ -4596,7 +4596,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
         localization::video_latency[language] + " " + latency_text;
     mini += "\n" + connection_mode_text + "  " + resolution_text + "  " +
         localization::Literal("解码帧率", language) + " " + decode_fps_text;
-    stream->set_stats_mini_text(mini);
+    stream->set_stats_mini_text(UiText(mini));
   }
   if (refresh_latency) {
     LOG_DEBUG("Latency stats: remote={} video_ms={} video_samples={} video_endpoint={} "

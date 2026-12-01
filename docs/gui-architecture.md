@@ -132,6 +132,14 @@ SDL 用于音频、显示器信息和剪贴板。`ui/common.slint` 中的 `ImGui
 
 `remote_sessions_` 在 ID 模式下使用远端设备 ID 索引会话，在 IP 直连模式下使用每次连接生成的 `lan/<随机值>`。会话查找、连接和清理统一由运行时处理。
 
+## 启动参数与二次激活
+
+桌面快捷方式通过 `CrossDesk.exe --connect <9 位设备 ID>` 启动应用。参数在 `apps/desktop/src/app/main.cpp` 中校验（仅接受 9 位数字），经 `Render::Run` 传入 `GuiApplication::Run`，在 UI 就绪后由 `ApplyPendingConnect` 调用 `ConnectFromUi`，复用“近期连接”中记住的密码或触发密码框。
+
+已有实例在运行时，第二次启动不会重复创建进程：启动器先把目标写入缓存目录的 `pending_connect.txt`（60 秒内有效、消费一次），再发送原有的激活消息。激活消息本身仍然不带载荷，符合 `platform/windows/gui/instance_activation.cpp` 中的 UIPI 约束；运行中的 GUI 在 `Tick` 里收到激活后读取并删除该文件，再连接目标设备。冷启动与热启动共用同一个待连接状态。
+
+`docs/USER_GUIDE.md` 的“会话中的常用操作”一节描述了用户可见行为。
+
 ## 状态划分
 
 状态定义按生命周期和使用范围划分：
