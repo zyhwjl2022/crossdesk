@@ -1175,12 +1175,6 @@ struct GuiApplication::SlintUi {
   // native window independent. Only the wall instance ever uses gallery mode.
   slint::ComponentHandle<ui::MainWindow> main = ui::MainWindow::create();
   slint::ComponentHandle<ui::MainWindow> wall = ui::MainWindow::create();
-#if defined(_WIN32)
-  // Desktop connection shortcuts use IShellLink; other platforms keep the
-  // menu entry disabled instead of offering a dead action.
-  main->set_shortcut_supported(true);
-  wall->set_shortcut_supported(true);
-#endif
   auto& Window(bool gallery) { return gallery ? wall : main; }
   std::shared_ptr<slint::VectorModel<ui::ReleaseNoteBlock>>
       release_note_blocks_model =
@@ -1547,6 +1541,12 @@ void GuiApplication::InitializeUi() {
     window->set_ip_direct_enabled(config_center_->IsIpDirectEnabled());
   ui_->main->set_lan_mode(config_center_->GetConnectionMode() ==
                           ConfigCenter::CONNECTION_MODE::DIRECT_IP);
+#if _WIN32
+  // Desktop connection shortcuts use IShellLink; other platforms keep the menu
+  // entry disabled instead of offering a dead action.
+  for (const auto& window : {ui_->main, ui_->wall})
+    window->set_shortcut_supported(true);
+#endif
 #if _WIN32
   ui_->session_end.Start();
 #endif
