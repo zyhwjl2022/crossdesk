@@ -100,6 +100,9 @@ export global UiStrings {
     in-out property <string> new-password: "New password (6 characters)";
     in-out property <string> invalid-password: "Use exactly 6 letters (A–Z, a–z) or digits (0–9).";
     in-out property <string> edit-alias: "Connection alias";
+    in-out property <string> shortcut-create: "Create shortcut";
+    in-out property <string> shortcut-hint: "Double-clicking the desktop shortcut opens a session with this device.";
+    in-out property <string> shortcut-failed: "Could not create the shortcut. See the log for details.";
     in-out property <string> delete-connection: "Delete connection";
     in-out property <string> confirm-delete: "Delete this recent connection?";
     in-out property <string> language: "Language";
@@ -733,6 +736,8 @@ export component MainWindow inherits Window {
         root.recent-tooltip-id = "";
         root.recent-tooltip-index = -1;
         root.alias-open = false;
+        root.shortcut-open = false;
+        root.shortcut-error = "";
         root.rename-group-open = false;
         root.delete-open = false;
         root.disconnect-open = false;
@@ -888,6 +893,7 @@ export component MainWindow inherits Window {
     callback recent-disconnect(string);
     callback recent-edit-alias(string, string);
     callback recent-delete(string);
+    callback recent-create-shortcut(string, string);
     callback save-settings() -> bool;
     callback cancel-settings;
     callback refresh-autostart-status;
@@ -1003,6 +1009,11 @@ export component MainWindow inherits Window {
     in-out property <bool> reset-password-invalid: false;
     in-out property <string> new-password-input: "";
     in-out property <bool> alias-open: false;
+    // Desktop shortcut confirmation for one recent connection.
+    in-out property <bool> shortcut-open: false;
+    private property <string> shortcut-device-name: "";
+    private property <string> shortcut-device-id: "";
+    in-out property <string> shortcut-error: "";
     private property <string> alias-remote-id: "";
     in-out property <string> alias-input: "";
     in-out property <bool> rename-group-open: false;
@@ -2163,10 +2174,11 @@ export component MainWindow inherits Window {
                                 items: [
                                     {label: GalleryStrings.texts[35], enabled: true},
                                     {label: GalleryStrings.texts[30], enabled: !connection.lan},
+                                    {label: UiStrings.shortcut-create, enabled: !connection.lan},
                                     {label: GalleryStrings.texts[95], enabled: true},
                                 ];
-                                item-icons: [FontAwesomeIcons.pen, FontAwesomeIcons.tags, FontAwesomeIcons.trash-can];
-                                destructive-index: 2;
+                                item-icons: [FontAwesomeIcons.pen, FontAwesomeIcons.tags, FontAwesomeIcons.arrow-up-right-from-square, FontAwesomeIcons.trash-can];
+                                destructive-index: 3;
                                 opened => { root.recent-tooltip-visible = false; root.copy-feedback = CopyFeedback.idle; }
                                 selected(action) => {
                                     root.copy-feedback = CopyFeedback.idle;
@@ -2177,6 +2189,11 @@ export component MainWindow inherits Window {
                                     } else if action == 1 {
                                         root.open-device-groups(connection.remote-id, connection.display-name, connection.endpoint);
                                     } else if action == 2 {
+                                        root.shortcut-device-id = connection.remote-id;
+                                        root.shortcut-device-name = connection.display-name;
+                                        root.shortcut-error = "";
+                                        root.shortcut-open = true;
+                                    } else if action == 3 {
                                         root.delete-remote-id = connection.remote-id;
                                         root.delete-from-gallery = false;
                                         root.delete-open = true;
@@ -2786,6 +2803,54 @@ export component MainWindow inherits Window {
                     alignment: center; spacing: 8px;
                     PrimaryButton { text: UiStrings.ok; clicked => { root.recent-edit-alias(root.alias-remote-id, root.alias-input); root.alias-open = false; } }
                     SecondaryButton { text: UiStrings.cancel; clicked => { root.alias-open = false; } }
+                }
+            }
+        }
+    }
+
+    // Desktop shortcut confirmation.
+    if root.shortcut-open: Rectangle {
+        background: #00000042;
+        z: 41;
+        TouchArea { clicked => { focus-sink.focus(); } }
+        DialogSurface {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: root.compact-language ? 250px : 340px;
+            height: root.shortcut-error == "" ? 196px : 220px;
+            VerticalLayout {
+                padding: 20px; spacing: 10px;
+                DialogPromptText { prompt: UiStrings.shortcut-create; }
+                Text {
+                    width: parent.width - 40px;
+                    text: root.shortcut-device-name + "  " + root.shortcut-device-id;
+                    color: WorkbenchStyle.text; font-size: ImGuiFontStyle.body;
+                    overflow: elide;
+                }
+                Text {
+                    width: parent.width - 40px;
+                    text: UiStrings.shortcut-hint;
+                    color: #667085; font-size: ImGuiFontStyle.small;
+                    wrap: word-wrap;
+                }
+                if root.shortcut-error != "": Text {
+                    width: parent.width - 40px;
+                    text: root.shortcut-error;
+                    color: #b42318; font-size: ImGuiFontStyle.small;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center; spacing: 8px;
+                    PrimaryButton {
+                        text: UiStrings.ok;
+                        clicked => {
+                            root.recent-create-shortcut(root.shortcut-device-id, root.shortcut-device-name);
+                        }
+                    }
+                    SecondaryButton {
+                        text: UiStrings.cancel;
+                        clicked => { root.shortcut-open = false; }
+                    }
                 }
             }
         }

@@ -118,6 +118,12 @@ inline int ApplyMainWindowStrings(
   strings.set_remote_desktop(Text(localization::remote_desktop[language]));
   strings.set_recent_connections(
       Text(localization::recent_connections[language]));
+  strings.set_shortcut_create(
+      Text(localization::Literal("创建快捷方式", language)));
+  strings.set_shortcut_hint(
+      Text(localization::Literal("双击桌面快捷方式即可连接该设备。", language)));
+  strings.set_shortcut_failed(
+      Text(localization::Literal("无法创建快捷方式，请查看日志", language)));
   strings.set_local_id(Text(localization::local_id[language]));
   strings.set_device_name(Text(localization::device_name[language]));
   strings.set_remote_id(Text(localization::remote_id[language]));

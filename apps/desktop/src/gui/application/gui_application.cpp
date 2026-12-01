@@ -69,6 +69,8 @@
 #include "platform/windows/gui/folder_dialog.h"
 #include "platform/windows/gui/slint_backend.h"
 #include "platform/windows/gui/session_end_observer.h"
+#include "platform/windows/gui/pending_connect.h"
+#include "platform/windows/gui/shortcut.h"
 #include "platform/windows/gui/tray/win_tray.h"
 #include "platform/windows/gui/window_icons.h"
 #include "platform/windows/gui/window_taskbar.h"
@@ -1262,7 +1264,9 @@ struct GuiApplication::SlintUi {
 GuiApplication::GuiApplication() = default;
 GuiApplication::~GuiApplication() = default;
 
-int GuiApplication::Run(bool login_launch) {
+int GuiApplication::Run(bool login_launch,
+                          const std::string &connect_remote_id) {
+  pending_connect_id_ = connect_remote_id;
 #ifndef __OHOS__
   // Publish the GUI endpoint before configuration/media initialization, so a
   // second launch can queue activation even while this window is starting.
@@ -2201,6 +2205,24 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         reload_recent_connections_ = true;
         ui_->gallery_synced = {};
       });
+  main->on_recent_create_shortcut(
+      [this](slint::SharedString id, slint::SharedString name) {
+        const std::string remote_id(id);
+        if (remote_id.size() != 9) return;
+#if _WIN32
+        const auto result = platform::CreateRemoteConnectionShortcut(
+            remote_id, std::string(name));
+        if (!result.ok) {
+          LOG_WARN("Could not create a desktop shortcut for {}: {}", remote_id,
+                   result.error);
+          ui_->main->set_shortcut_error(UiText(localization::Literal(
+              "无法创建快捷方式，请查看日志", localization_language_index_)));
+          return;
+        }
+        ui_->main->set_shortcut_error("");
+        ui_->main->set_shortcut_open(false);
+#endif
+      });
   main->on_recent_delete([this](slint::SharedString id) {
     const std::string remote_id(id);
     const auto connection = std::find_if(
@@ -2487,6 +2509,13 @@ void GuiApplication::ToggleStreamFullscreen(StreamView& view) {
 #if defined(__APPLE__)
   NotifyVideoFrameReady(*view.session);
 #endif
+}
+
+void GuiApplication::ApplyPendingConnect() {
+  if (!ui_ || pending_connect_id_.empty()) return;
+  // Consume before connecting: a failed attempt must not repeat on every tick.
+  const std::string remote_id = std::exchange(pending_connect_id_, std::string{});
+  ConnectFromUi(remote_id);
 }
 
 void GuiApplication::HandleToggleFullscreenRequest() {
@@ -3002,7 +3031,16 @@ void GuiApplication::Tick() {
       ShowWindowForDockReopen();
   }
 #endif
-  if (activation_requested) ShowMainWindow(activation_token);
+  if (activation_requested) {
+    ShowMainWindow(activation_token);
+#if _WIN32
+    // The activation message carries no payload; a "connect to device"
+    // request travels through the cache directory instead.
+    const auto queued_connect = platform::TakePendingConnectRequest();
+    if (!queued_connect.empty()) pending_connect_id_ = queued_connect;
+#endif
+  }
+  ApplyPendingConnect();
 #endif
 #if (defined(__linux__) && !defined(__OHOS__)) && !defined(__APPLE__)
   if (ui_->main_activation_attempts > 0) {

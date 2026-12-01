@@ -19,6 +19,7 @@
 #include "platform/windows/autostart_task.h"
 #include "platform/windows/executable_path.h"
 #include "platform/windows/gui/slint_backend.h"
+#include "platform/windows/gui/pending_connect.h"
 #include "platform/windows/runtime_daemon.h"
 #include "platform/windows/service/autostart_control.h"
 #include "service_host.h"
@@ -250,6 +251,21 @@ static bool HasArgument(int argc, char* argv[], const char* argument) {
   return false;
 }
 
+// A desktop shortcut launches this executable with "--connect <9-digit ID>".
+// Anything else is ignored so a malformed shortcut cannot reach the GUI.
+static std::string ConnectTargetArgument(int argc, char* argv[]) {
+  for (int i = 1; i + 1 < argc; ++i) {
+    if (std::strcmp(argv[i], "--connect") != 0) continue;
+    const std::string target(argv[i + 1]);
+    if (target.size() != 9) return {};
+    for (const char character : target) {
+      if (character < '0' || character > '9') return {};
+    }
+    return target;
+  }
+  return {};
+}
+
 static crossdesk::platform::InstanceResult AcquireInstance(
     crossdesk::platform::SingleInstanceGuard& guard,
     crossdesk::platform::InstanceRole role) {
@@ -264,7 +280,20 @@ static crossdesk::platform::InstanceResult AcquireInstance(
 }
 
 static int ExitForExistingInstance(
-    crossdesk::platform::InstanceResult result, bool interactive_launch) {
+    crossdesk::platform::InstanceResult result, bool interactive_launch,
+    const std::string& connect_target = std::string()) {
+  if (result == crossdesk::platform::InstanceResult::kAlreadyRunning) {
+#ifdef _WIN32
+    if (!connect_target.empty()) {
+      // The activation message stays payload free; the target is queued in the
+      // cache directory for the running GUI to consume once.
+      std::string queue_error;
+      if (!crossdesk::platform::WritePendingConnectRequest(connect_target,
+                                                           queue_error))
+        std::cerr << queue_error << '\n';
+    }
+#endif
+  }
   if (interactive_launch &&
       result == crossdesk::platform::InstanceResult::kAlreadyRunning) {
     std::string error;
@@ -282,7 +311,8 @@ static int ExitForExistingInstance(
   return result == crossdesk::platform::InstanceResult::kAlreadyRunning ? 0 : 1;
 }
 
-static int RunApplication(int argc, char* argv[], bool login_launch) {
+static int RunApplication(int argc, char* argv[], bool login_launch,
+                           const std::string& connect_target) {
   // The instance guards are held before any configuration or logger is opened.
   auto path_manager = std::make_unique<crossdesk::PathManager>("CrossDesk");
   crossdesk::InitLogger(path_manager->GetLogPath().string());
@@ -300,7 +330,7 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
   if (HasArgument(argc, argv, "--child")) {
     // Compatibility with a supervisor from an older, still-running build.
     crossdesk::Render render;
-    return render.Run(login_launch);
+    return render.Run(login_launch, connect_target);
   }
 
 #ifdef _WIN32
@@ -345,7 +375,7 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
   }
 #endif
   crossdesk::Render render;
-  const int result = render.Run(login_launch);
+  const int result = render.Run(login_launch, connect_target);
 #if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
   runtime_daemon.Shutdown(result != 0);
 #endif
@@ -499,18 +529,21 @@ int main(int argc, char* argv[]) {
   crossdesk::platform::SingleInstanceGuard client_instance;
   const bool login_launch = HasArgument(argc, argv, "--autostart");
   const bool child = HasArgument(argc, argv, "--child");
+  const std::string connect_target = ConnectTargetArgument(argc, argv);
   if (!child) {
     const auto result = AcquireInstance(launcher_instance, InstanceRole::kLauncher);
     if (result != InstanceResult::kAcquired)
-      return ExitForExistingInstance(result, !login_launch);
+      return ExitForExistingInstance(result, !login_launch, connect_target);
   }
   const auto result = AcquireInstance(client_instance, InstanceRole::kClient);
   if (result != InstanceResult::kAcquired)
-    return ExitForExistingInstance(result, !child && !login_launch);
+    return ExitForExistingInstance(result, !child && !login_launch,
+                                   connect_target);
 
 #ifdef __linux__
   const int exit_code = crossdesk::RunWithLinuxDisplay(
-      argc, argv, [&] { return RunApplication(argc, argv, login_launch); }, [&] {
+      argc, argv, [&] { return RunApplication(argc, argv, login_launch,
+                                          connect_target); }, [&] {
         crossdesk::PathManager paths("CrossDesk");
         if (console.Enable(paths.GetLogPath(), paths.GetCachePath() / "config.ini")) return true;
         std::cerr << "无法初始化日志或控制台，启动失败。\n";
@@ -523,6 +556,6 @@ int main(int argc, char* argv[]) {
   }
   return exit_code;
 #else
-  return RunApplication(argc, argv, login_launch);
+  return RunApplication(argc, argv, login_launch, connect_target);
 #endif
 }

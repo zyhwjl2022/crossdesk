@@ -8,6 +8,7 @@
 #define _RENDER_H_
 
 #include <memory>
+#include <string>
 
 namespace crossdesk {
 
@@ -23,7 +24,10 @@ public:
   Render(const Render &) = delete;
   Render &operator=(const Render &) = delete;
 
-  int Run(bool login_launch = false);
+  // connect_remote_id carries a "--connect <device ID>" launch target so
+  // the shortcut on the desktop can open a session directly.
+  int Run(bool login_launch = false,
+          const std::string &connect_remote_id = std::string());
 #ifdef _WIN32
   int RunUnattended(void* stop_event, void* heartbeat);
 #endif

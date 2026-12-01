@@ -34,7 +34,8 @@ public:
   GuiApplication();
   ~GuiApplication();
 
-  int Run(bool login_launch = false);
+  int Run(bool login_launch = false,
+          const std::string &connect_remote_id = std::string());
 #ifdef _WIN32
   int RunUnattended(void* stop_event, void* heartbeat);
 #endif
@@ -64,6 +65,7 @@ private:
   void BindTrustedDeviceCallbacks(bool gallery_window = false);
   void BindStreamCallbacks(StreamView& view);
   void ToggleStreamFullscreen(StreamView& view);
+  void ApplyPendingConnect();
   void HandleToggleFullscreenRequest();
   void Tick();
   void UpdateTickInterval();
@@ -168,6 +170,8 @@ private:
 #endif
   bool OpenUrl(const std::string &url);
 
+  // "--connect <device ID>" target consumed once the UI is ready.
+  std::string pending_connect_id_;
   std::unique_ptr<SlintUi> ui_;
   std::unique_ptr<UpdateChecker> update_checker_;
 #if CROSSDESK_HAS_UPDATER
