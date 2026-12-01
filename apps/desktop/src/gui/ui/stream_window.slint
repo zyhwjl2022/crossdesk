@@ -744,7 +744,7 @@ export component StreamWindow inherits Window {
         && root.is-local-control-area(pointer.mouse-x, pointer.mouse-y);
     private property <bool> control-bar-hovered:
         root.control-pointer-over-bar
-        || root.control-surface-touch.has-hover
+        || control-surface-touch.has-hover
         || display-button.has-hover
         || (root.secure-attention-supported && shortcut-button.has-hover)
         || mouse-button.has-hover

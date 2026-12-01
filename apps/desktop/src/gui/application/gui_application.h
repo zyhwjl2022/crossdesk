@@ -63,6 +63,8 @@ private:
   void BindMainCallbacks(bool gallery_window = false);
   void BindTrustedDeviceCallbacks(bool gallery_window = false);
   void BindStreamCallbacks(StreamView& view);
+  void ToggleStreamFullscreen(StreamView& view);
+  void HandleToggleFullscreenRequest();
   void Tick();
   void UpdateTickInterval();
 #ifdef _WIN32

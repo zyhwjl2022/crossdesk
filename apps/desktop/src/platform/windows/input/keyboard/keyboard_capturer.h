@@ -31,6 +31,9 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   bool IsHookActive() const override;
   bool SupportsTextInput() const override { return true; }
   int SendTextCommand(const std::string& text) override;
+  bool TakeToggleFullscreenRequest() override {
+    return toggle_fullscreen_request_.exchange(false);
+  }
   int SendKeyboardCommand(int key_code, bool is_down, uint32_t scan_code = 0,
                           bool extended = false) override;
 
@@ -48,12 +51,18 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   void ForwardKey(int code, bool down, uint32_t scan_code, bool extended);
   bool HandleKeyboardInput(WPARAM message, const KBDLLHOOKSTRUCT& keyboard,
                            HWND foreground_window);
+  // Claims the local Ctrl+Alt+F chord (both edges) while the stream has focus.
+  bool HandleToggleFullscreenChord(int key_code, bool is_down);
 
   OnKeyAction on_key_action_ = nullptr;
   void* user_ptr_ = nullptr;
   HWND capture_window_ = nullptr;
   std::atomic<bool> hook_active_{false};
   std::atomic<bool> stop_requested_{false};
+  std::atomic<bool> toggle_fullscreen_request_{false};
+  // Owned by the capture thread: the 'F' press was claimed by the chord, so
+  // its release must be claimed too even if a modifier is already up.
+  bool toggle_fullscreen_key_swallowed_ = false;
   std::atomic<ULONGLONG> last_hook_pump_tick_{0};
   HHOOK keyboard_hook_ = nullptr;
   WindowsRawKeyboardGuard raw_keyboard_guard_;

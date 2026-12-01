@@ -114,6 +114,9 @@ int PlatformKeyboardCapturer::Unhook() {
   capture_window_ = nullptr;
   local_keys_down_.fill(false);
   captured_keys_.fill({});
+  // A request queued just as capture stopped must not fire in a later session.
+  toggle_fullscreen_request_.store(false);
+  toggle_fullscreen_key_swallowed_ = false;
   return 0;
 }
 
@@ -342,6 +345,10 @@ bool PlatformKeyboardCapturer::HandleKeyboardInput(
     return false;
   }
   if (is_down) ForwardLocalModifiers();
+  // Ctrl+Alt+F toggles fullscreen on this machine. Capture owns the keyboard
+  // while the stream has focus, so this hook is the only observer that can see
+  // the chord; claim both edges instead of forwarding a broken half of it.
+  if (HandleToggleFullscreenChord(key_code, is_down)) return true;
   // Only swallow the release of a press owned exclusively by this hook.
   // A press missed during installation or renewal may have reached Windows.
   const bool release_local = !is_down &&
@@ -349,6 +356,31 @@ bool PlatformKeyboardCapturer::HandleKeyboardInput(
   if (!is_down) local_keys_down_[key_code] = false;
   ForwardKey(key_code, is_down, keyboard.scanCode, extended);
   return !release_local;
+}
+
+bool PlatformKeyboardCapturer::HandleToggleFullscreenChord(int key_code,
+                                                          bool is_down) {
+  if (key_code != 'F') return false;
+  if (!is_down) {
+    // A release without a claimed press reached Windows on its own; let it
+    // through so the physical key state cannot stick.
+    const bool swallowed = toggle_fullscreen_key_swallowed_;
+    toggle_fullscreen_key_swallowed_ = false;
+    return swallowed;
+  }
+  // AltGr is reported as Ctrl+Alt on many layouts. Requiring the left Alt
+  // leaves text composition (AltGr+F) alone.
+  const bool control_down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+  const bool left_alt_down = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0;
+  const bool right_alt_down = (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+  if (!control_down || !left_alt_down || right_alt_down) return false;
+  // Auto-repeat keeps arriving while the chord is held: swallow it without
+  // queueing another toggle.
+  if (!toggle_fullscreen_key_swallowed_) {
+    toggle_fullscreen_key_swallowed_ = true;
+    toggle_fullscreen_request_.store(true);
+  }
+  return true;
 }
 
 // Apply remote keyboard commands to the local machine.

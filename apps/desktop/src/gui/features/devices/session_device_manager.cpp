@@ -904,6 +904,11 @@ void SessionDeviceManager::UpdateInteractions() {
 }
 
 void SessionDeviceManager::DrainCapturedKeyboardInput() {
+  // The hook claims the local fullscreen chord before the queue, so the
+  // request must reach the UI even while this drain is otherwise idle.
+  if (keyboard_capturer_ && keyboard_capturer_->TakeToggleFullscreenRequest()) {
+    owner_.toggle_stream_fullscreen_request_.store(true);
+  }
   const auto inputs = captured_keyboard_inputs_.Drain();
   if (owner_.privacy_.Snapshot().input_blocked) return;
   if (inputs.resync) {

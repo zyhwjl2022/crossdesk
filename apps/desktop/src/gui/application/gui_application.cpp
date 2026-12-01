@@ -2476,6 +2476,28 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
 }
 
+void GuiApplication::ToggleStreamFullscreen(StreamView& view) {
+  auto& stream = view.window;
+  view.ObserveWindowState();
+  const bool enter_fullscreen = !stream->get_fullscreen_enabled();
+  stream->set_fullscreen_enabled(enter_fullscreen);
+  auto& window = stream->window();
+  window.request_redraw();
+  window.set_fullscreen(enter_fullscreen);
+#if defined(__APPLE__)
+  NotifyVideoFrameReady(*view.session);
+#endif
+}
+
+void GuiApplication::HandleToggleFullscreenRequest() {
+  // Windows reports the chord from the keyboard capture hook, which owns the
+  // keys while the stream has focus. Only the controlled session reacts.
+  if (!toggle_stream_fullscreen_request_.exchange(false)) return;
+  if (controlled_remote_id_.empty()) return;
+  if (auto* view = FindStreamView(controlled_remote_id_))
+    ToggleStreamFullscreen(*view);
+}
+
 void GuiApplication::BindStreamCallbacks(StreamView& view) {
   auto& stream = view.window;
 #if defined(__APPLE__)
@@ -2736,18 +2758,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     view.session->net_traffic_stats_button_pressed_ =
         !view.session->net_traffic_stats_button_pressed_;
   });
-  stream->on_toggle_fullscreen([this, &view] {
-    auto& stream = view.window;
-    view.ObserveWindowState();
-    const bool enter_fullscreen = !stream->get_fullscreen_enabled();
-    stream->set_fullscreen_enabled(enter_fullscreen);
-    auto& window = stream->window();
-    window.request_redraw();
-    window.set_fullscreen(enter_fullscreen);
-#if defined(__APPLE__)
-    NotifyVideoFrameReady(*view.session);
-#endif
-  });
+  stream->on_toggle_fullscreen([this, &view] { ToggleStreamFullscreen(view); });
   stream->on_disconnect([this, &view] {
     if (FindRemoteSession(view.session->remote_id_) == view.session)
       DisconnectSession(view.session->remote_id_);
@@ -3056,6 +3067,7 @@ void GuiApplication::Tick() {
   SyncStreamKeyboardFocus();
 #endif
   devices_.UpdateInteractions();
+  HandleToggleFullscreenRequest();
   if (!ui_->gallery_control_id.empty()) keyboard_.SendHeartbeat(false);
   ShareLocalCursorState();
 

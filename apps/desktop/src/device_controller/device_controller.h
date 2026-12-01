@@ -56,6 +56,9 @@ class KeyboardCapturer : public DeviceController {
   virtual bool ShouldRetryHook() const { return true; }
   virtual bool SupportsTextInput() const { return false; }
   virtual int SendTextCommand(const std::string&) { return -1; }
+  // Backends that consume a local fullscreen shortcut inside their capture
+  // hook publish the pending request here; the UI thread drains it each tick.
+  virtual bool TakeToggleFullscreenRequest() { return false; }
   virtual int SendKeyboardCommand(int key_code, bool is_down,
                                   uint32_t scan_code = 0,
                                   bool extended = false) = 0;
