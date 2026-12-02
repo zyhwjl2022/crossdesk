@@ -852,8 +852,6 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"p2p_closed", "对等连接已关闭"},
   {"no_such_id", "无此 ID"},
   {"about", "关于"},
-  {"sponsorship_title", "赞助支持"},
-  {"sponsor_via_afdian", "爱发电"},
   {"notification", "通知"},
   {"new_version", "新版本"},
   {"new_version_available", "新版本可用"},
@@ -1452,8 +1450,6 @@ inline constexpr const char* kSlintLiterals[] = {
   X(p2p_closed) \
   X(no_such_id) \
   X(about) \
-  X(sponsorship_title) \
-  X(sponsor_via_afdian) \
   X(notification) \
   X(new_version) \
   X(new_version_available) \
