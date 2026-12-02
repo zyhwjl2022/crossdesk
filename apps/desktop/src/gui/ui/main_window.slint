@@ -194,6 +194,7 @@ export global UiStrings {
     in-out property <string> checking-for-updates: "Checking for updates…";
     in-out property <string> up-to-date: "You’re up to date";
     in-out property <string> update-check-failed: "Check failed. Please try again later.";
+    in-out property <string> upstream-not-merged: "Upstream release not merged yet!";
     in-out property <string> release-notes: "Release notes";
     in-out property <string> view-release-notes: "Release notes";
     in-out property <string> later: "Later";
@@ -857,8 +858,13 @@ export component MainWindow inherits Window {
         if root.update-install-busy { root.update-confirm-open = false; }
     }
     in property <string> update-install-status: "";
+    // The release this build reports is not available in our own repository
+    // yet, so there is nothing this build can download.
+    in property <bool> update-download-unavailable: false;
     private property <string> update-action-text: !root.update-install-available ? UiStrings.download
         : root.update-install-failed && !root.update-install-busy ? UiStrings.retry-update : UiStrings.install-update;
+    private property <string> update-download-state-text:
+        root.update-download-unavailable ? UiStrings.upstream-not-merged : "";
     in property <UpdateCheckStatus> update-check-status: idle;
     private property <string> update-status-text:
         root.update-check-status == UpdateCheckStatus.checking ? UiStrings.checking-for-updates :
@@ -4008,6 +4014,11 @@ export component MainWindow inherits Window {
                         : root.update-check-status == UpdateCheckStatus.up-to-date ? WorkbenchStyle.success : WorkbenchStyle.muted;
                     font-size: 12px; wrap: word-wrap;
                 }
+                if root.update-download-state-text != "": Text {
+                    text: root.update-download-state-text;
+                    color: #b3261e;
+                    font-size: 12px; font-weight: 600; wrap: word-wrap;
+                }
                 HorizontalLayout {
                     alignment: end; spacing: 8px;
                     if root.update-available: WorkbenchButton {
@@ -4016,7 +4027,7 @@ export component MainWindow inherits Window {
                         primary: true;
                         text-size: 12px;
                         text: root.update-action-text;
-                        enabled: !root.update-install-busy;
+                        enabled: !root.update-install-busy && !root.update-download-unavailable;
                         clicked => { root.open-download(); root.about-open = false; root.update-open = true; }
                         about-update-button-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                     }
@@ -4165,7 +4176,7 @@ export component MainWindow inherits Window {
                             text: UiStrings.later;
                             clicked => { root.cancel-update(); root.update-open = false; }
                         }
-                        if root.update-install-failed && root.update-install-available: WorkbenchButton {
+                        if root.update-install-failed && root.update-install-available && !root.update-download-unavailable: WorkbenchButton {
                             width: max(110px, manual-download-metrics.preferred-width + 24px);
                             height: 34px;
                             enabled: !root.update-install-busy;
@@ -4177,7 +4188,7 @@ export component MainWindow inherits Window {
                             width: max(110px, update-action-metrics.preferred-width + 24px);
                             height: 34px;
                             primary: true;
-                            enabled: !root.update-install-busy;
+                            enabled: !root.update-install-busy && !root.update-download-unavailable;
                             text: root.update-action-text;
                             clicked => { root.open-download(); }
                             update-action-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }

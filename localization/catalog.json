@@ -7000,6 +7000,20 @@
       "tr": "Denetleme başarısız oldu. Daha sonra tekrar deneyin",
       "he": "הבדיקה נכשלה. נסו שוב מאוחר יותר."
     },
+    "上游未合并！": {
+      "zh-Hans": "上游未合并！",
+      "en": "Upstream release not merged yet!",
+      "ru": "Релиз вышестоящего проекта ещё не объединён!",
+      "zh-Hant": "上游尚未合併！",
+      "ja": "上流のリリースは未マージです！",
+      "ko": "업스트림 릴리스가 아직 병합되지 않았습니다!",
+      "de": "Upstream-Release noch nicht übernommen!",
+      "fr": "Version amont pas encore fusionnée !",
+      "es": "¡La versión upstream aún no se ha fusionado!",
+      "pt-BR": "Versão upstream ainda não mesclada!",
+      "tr": "Üst kaynak sürümü henüz birleştirilmedi!",
+      "he": "הגרסה במעלה הזרם טרם מוזגה!"
+    },
     "检查更新": {
       "zh-Hans": "检查更新",
       "en": "Check for updates",
@@ -15956,6 +15970,7 @@
       "桌面",
       "桌面墙",
       "检查失败，请稍后重试",
+      "上游未合并！",
       "检查更新",
       "检测到当前桌面会话使用 Wayland。",
       "正在传输",

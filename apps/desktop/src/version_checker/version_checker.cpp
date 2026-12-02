@@ -34,6 +34,52 @@ void LogHttpError(const httplib::Result& result) {
 #endif
 }
 
+#if defined(_WIN32)
+// Fork builds publish their own Windows packages to a GitHub release instead of
+// the upstream download server. Keep reading the upstream manifest so a newer
+// upstream release is still detected, but resolve the download to this
+// repository and check that the artifact exists: a missing file means this
+// build has not caught up with that upstream release yet.
+// The tag and file names come from libs/wire so the build workflow and the
+// client cannot drift apart; see WindowsReleaseTag/WindowsReleaseAssetName.
+std::string ForkReleaseUrl(const std::string& version, bool portable) {
+  return GitHubReleaseAssetUrl(
+      CROSSDESK_WINDOWS_RELEASE_REPO, WindowsReleaseTag(version),
+      WindowsReleaseAssetName(version, portable));
+}
+
+// Whether this fork published the artifact. Unknown means the probe could not
+// reach GitHub: the caller keeps the download enabled and lets the browser
+// decide, rather than claiming the release is missing.
+enum class ArtifactPresence { kMissing, kPresent, kUnknown };
+
+ArtifactPresence ProbeForkArtifact(const std::string& url) {
+  const std::string path = url.substr(std::string("https://github.com").size());
+  httplib::Client cli("https://github.com");
+  cli.set_connection_timeout(5);
+  cli.set_read_timeout(5);
+  cli.set_write_timeout(5);
+  cli.set_max_timeout(15000);
+  cli.set_follow_location(true);
+  // A redirect to the asset host is followed; the body is never read.
+  const auto head = cli.Head(path.c_str());
+  if (head) {
+    if (head->status == 200) return ArtifactPresence::kPresent;
+    if (head->status == 404) return ArtifactPresence::kMissing;
+  }
+  // Some intermediaries reject HEAD; a ranged GET is the fallback.
+  const auto ranged =
+      cli.Get(path.c_str(), httplib::Headers{{"Range", "bytes=0-0"}});
+  if (ranged) {
+    if (ranged->status == 200 || ranged->status == 206)
+      return ArtifactPresence::kPresent;
+    if (ranged->status == 404) return ArtifactPresence::kMissing;
+  }
+  LOG_WARN("Could not check {} for the Windows update package", url);
+  return ArtifactPresence::kUnknown;
+}
+#endif
+
 #if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
 bool PathExists(const std::string& path) {
   if (path.empty()) {
@@ -151,10 +197,44 @@ std::optional<VersionInfo> CheckUpdate() {
                                                      false
 #endif
           );
-#if !defined(__linux__)
+#if defined(_WIN32)
+          // Never download the upstream package: it does not contain this
+          // fork's changes. Point at our own release and probe for the file.
+          (void)platform;
+          info->download_url =
+              ForkReleaseUrl(info->version,
+#if CROSSDESK_PORTABLE
+                             true
+#else
+                             false
+#endif
+              );
+          info->update_envelope.clear();
+          switch (ProbeForkArtifact(info->download_url)) {
+            case ArtifactPresence::kPresent:
+              LOG_INFO("Windows update available from this repository: {}",
+                       info->download_url);
+              break;
+            case ArtifactPresence::kMissing:
+              // The upstream release exists but this fork has not built it.
+              info->download_available = false;
+              info->download_unavailable_reason = "upstream-not-merged";
+              LOG_INFO(
+                  "Upstream {} has no matching build in this repository: {}",
+                  info->version, info->download_url);
+              break;
+            case ArtifactPresence::kUnknown:
+              // Unreachable probe is not proof of a missing package.
+              LOG_WARN(
+                  "Could not confirm the Windows update package for upstream "
+                  "{}; leaving the download enabled",
+                  info->version);
+              break;
+          }
+#elif !defined(__linux__)
           info->download_url = updater::DownloadUrl(manifest.dump(), platform, info->version);
 #endif
-#if !CROSSDESK_PORTABLE
+#if !CROSSDESK_PORTABLE && !defined(_WIN32)
           if (updater::DownloadUrl(manifest.dump(), platform, info->version) != "https://crossdesk.cn")
             info->update_envelope = updater::SignedDownload(manifest.dump(), platform);
 #endif

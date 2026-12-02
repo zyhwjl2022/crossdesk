@@ -208,6 +208,8 @@ inline int ApplyMainWindowStrings(
   strings.set_up_to_date(Text(localization::up_to_date[language]));
   strings.set_update_check_failed(
       Text(localization::update_check_failed[language]));
+  strings.set_upstream_not_merged(
+      Text(localization::Literal("上游未合并！", language)));
   strings.set_release_notes(Text(localization::release_notes[language]));
   strings.set_view_release_notes(Text(localization::view_release_notes[language]));
   strings.set_download(Text(localization::manual_download[language]));

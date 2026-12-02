@@ -356,6 +356,8 @@ function setup_targets()
         set_default(false)
         add_packages("cpp-httplib", "nlohmann_json")
         add_deps("rd_log", "crossdesk_wire", "updater_core")
+        -- version_checker.cpp needs the same release repository define here.
+        add_defines("CROSSDESK_WINDOWS_RELEASE_REPO=\"zyhwjl2022/crossdesk\"")
         add_includedirs("apps/desktop/src/version_checker")
         add_files("apps/desktop/tests/version_checker_test.cpp",
             "apps/desktop/src/version_checker/version_checker.cpp",
@@ -672,6 +674,10 @@ function setup_targets()
         if is_config("CROSSDESK_PORTABLE", true) then
             add_defines("CROSSDESK_PORTABLE=1")
         end
+        -- Windows packages are published by this fork's own release.
+        local windows_release_repo = get_config("CROSSDESK_WINDOWS_RELEASE_REPO") or
+            os.getenv("CROSSDESK_WINDOWS_RELEASE_REPO") or "zyhwjl2022/crossdesk"
+        add_defines("CROSSDESK_WINDOWS_RELEASE_REPO=\"" .. windows_release_repo .. "\"")
         add_files("apps/desktop/src/version_checker/*.cpp")
         add_includedirs("apps/desktop/src/version_checker", {public = true})
         if is_os("macosx") then

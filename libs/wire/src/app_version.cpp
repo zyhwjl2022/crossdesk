@@ -362,6 +362,23 @@ std::optional<std::string> CheckPlatformAppUpdate(const std::string& current,
   }
 }
 
+std::string WindowsReleaseTag(const std::string& version) {
+  return "crossdesk-v" + version;
+}
+
+std::string WindowsReleaseAssetName(const std::string& version, bool portable) {
+  return portable ? "crossdesk-win-x64-portable-v" + version + ".zip"
+                  : "crossdesk-win-x64-v" + version + ".exe";
+}
+
+std::string GitHubReleaseAssetUrl(const std::string& repository,
+                                  const std::string& tag,
+                                  const std::string& asset_name) {
+  if (repository.empty() || tag.empty() || asset_name.empty()) return {};
+  return "https://github.com/" + repository + "/releases/download/" + tag + "/" +
+         asset_name;
+}
+
 std::optional<std::string> AvailableAppUpdate(const std::string& current,
                                              const VersionInfo& latest) {
   if (!IsValidAppVersion(latest.version) ||

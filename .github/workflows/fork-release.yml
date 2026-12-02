@@ -1,0 +1,245 @@
+name: Publish fork Windows release
+
+# Builds this fork's Windows packages and publishes them to a GitHub release
+# named "crossdesk-v<upstream version>". The Windows client keeps reading the
+# upstream manifest to learn that a newer release exists, then downloads from
+# that release instead of the upstream server, so the running build always
+# contains this fork's changes. A missing release means this fork has not caught
+# up with that upstream release yet, and the client says so instead of offering
+# the upstream installer.
+#
+# Run it after merging an upstream release, or to rebuild the current version.
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_version:
+        description: "Upstream version to build, e.g. 1.7.8-1-20261201. Leave blank to use the latest from the upstream manifest."
+        required: false
+        type: string
+      prerelease:
+        description: "Mark the release as a pre-release."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  XMAKE_MIN_VERSION: "3.1.1"
+
+jobs:
+  resolve-version:
+    name: Resolve upstream version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Resolve version
+        id: version
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.upstream_version }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${REQUESTED}" ]]; then
+            VERSION="${REQUESTED#v}"
+          else
+            VERSION="$(curl --fail --silent --show-error --retry 3 --max-time 30 \
+              -H 'Cache-Control: no-cache' \
+              https://version.crossdesk.cn/version.json \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin)["latest_version"])')"
+          fi
+          # The client derives this from CROSSDESK_VERSION, so the shape must
+          # stay a plain numeric release version.
+          if [[ ! "${VERSION}" =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+)?(-[0-9]{8})?$ ]]; then
+            echo "::error::unexpected upstream version: ${VERSION}"
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Building fork release for upstream ${VERSION}"
+
+  build-windows:
+    name: Build and publish Windows packages
+    needs: resolve-version
+    runs-on: windows-2022
+    env:
+      VERSION: ${{ needs.resolve-version.outputs.version }}
+      # The client compares this value against the upstream manifest, so the
+      # build must report the upstream version rather than a build date.
+      CROSSDESK_VERSION_ARG: v${{ needs.resolve-version.outputs.version }}
+      XMAKE_GLOBALDIR: D:\xmake_global
+    steps:
+      - name: Cache xmake dependencies
+        uses: actions/cache@v5
+        with:
+          path: D:\xmake_global\.xmake\packages
+          key: "${{ runner.os }}-xmake-deps-intel-fork-${{ github.run_id }}"
+          restore-keys: |
+            ${{ runner.os }}-xmake-deps-intel-
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Initialize submodules
+        run: git submodule update --init --recursive
+
+      - name: Ensure minimum Xmake version
+        uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: ${{ env.XMAKE_MIN_VERSION }}
+
+      - name: Prepare CUDA dependencies
+        working-directory: ${{ runner.temp }}
+        run: |
+          xmake repo -u
+          xmake create cuda
+          Push-Location cuda
+          xmake g --theme=plain
+          $cudaPath = ""
+          $packagesPath = "D:\xmake_global\.xmake\packages"
+
+          if (Test-Path $packagesPath) {
+              Write-Host "Packages directory exists: $packagesPath"
+              try {
+                  $info = xmake require --info "cuda 12.6.3" 2>$null
+                  if ($null -ne $info -and $info -ne "") {
+                      $cudaPath = (($info | Select-String installdir).ToString() -replace '.*installdir:\s*','').Trim()
+                  }
+              } catch {}
+          } else {
+              Write-Host "Packages directory not found: $packagesPath"
+              Write-Host "Installing CUDA package..."
+              xmake require -vy "cuda 12.6.3"
+              $info = xmake require --info "cuda 12.6.3"
+              $cudaPath = (($info | Select-String installdir) -replace '.*installdir:\s*','').Trim()
+          }
+
+          echo "CUDA_PATH=$cudaPath" >> $env:GITHUB_ENV
+          Write-Host "Resolved CUDA_PATH = $cudaPath"
+          Pop-Location
+
+      - name: Download INetC plugin
+        shell: powershell
+        run: |
+          $url = "https://github.com/DigitalMediaServer/NSIS-INetC-plugin/releases/download/v1.0.5.7/InetC.zip"
+          $out = "$env:RUNNER_TEMP\InetC.zip"
+          Invoke-WebRequest -Uri $url -OutFile $out
+          Expand-Archive $out -DestinationPath "$env:RUNNER_TEMP\InetC" -Force
+
+          $source = "$env:RUNNER_TEMP\InetC\x86-unicode\INetC.dll"
+          $target = "C:\Program Files (x86)\NSIS\Plugins\x86-unicode\INetC.dll"
+
+          Write-Host "Copying $source to $target"
+          Copy-Item $source $target -Force
+
+      - name: Copy nsProcess plugin to NSIS folder
+        run: |
+          $nsisPluginDir = "C:\Program Files (x86)\NSIS\Plugins\x86-unicode"
+          copy "${{ github.workspace }}\apps\desktop\scripts\windows\nsProcess.dll" $nsisPluginDir
+
+      - name: Build CrossDesk
+        run: |
+          xmake f --CROSSDESK_VERSION=${{ env.CROSSDESK_VERSION_ARG }} --USE_CUDA=true -y
+          xmake b -vy crossdesk
+
+      - name: Package
+        shell: pwsh
+        run: |
+          & "${{ github.workspace }}\apps\desktop\scripts\windows\pkg_x64.ps1" $env:CROSSDESK_VERSION_ARG
+
+      - name: Build Portable CrossDesk
+        run: |
+          xmake f --CROSSDESK_VERSION=${{ env.CROSSDESK_VERSION_ARG }} --USE_CUDA=true --CROSSDESK_PORTABLE=true -y
+          xmake b -vy crossdesk
+
+      - name: Package Portable
+        shell: pwsh
+        run: |
+          $buildDir = "${{ github.workspace }}\build\windows\x64\release"
+          $portableDir = "${{ github.workspace }}\portable"
+          New-Item -ItemType Directory -Force -Path $portableDir
+
+          $portableFiles = @(
+            @("crossdesk.exe", "CrossDesk.exe"),
+            @("crossdesk_service.exe", "crossdesk_service.exe"),
+            @("crossdesk_session_helper.exe", "crossdesk_session_helper.exe"),
+            @("crossdesk_privacy_cursor_helper.exe", "crossdesk_privacy_cursor_helper.exe"),
+            @("crossdesk_privacy_window.dll", "crossdesk_privacy_window.dll"),
+            @("slint_cpp.dll", "slint_cpp.dll")
+          )
+
+          foreach ($file in $portableFiles) {
+            $source = Join-Path $buildDir $file[0]
+            $destination = Join-Path $portableDir $file[1]
+            if (!(Test-Path $source)) {
+              throw "Missing portable package file: $source"
+            }
+            Copy-Item $source $destination -Force
+          }
+
+          Copy-Item (Join-Path $buildDir "*.dll") $portableDir -Force
+
+          $driverDir = Join-Path $buildDir "usbmmidd_v2"
+          if (!(Test-Path (Join-Path $driverDir "deviceinstaller64.exe"))) {
+            throw "Missing bundled usbmmidd_v2 driver package: $driverDir"
+          }
+          Copy-Item $driverDir (Join-Path $portableDir "usbmmidd_v2") -Recurse -Force
+
+          foreach ($file in $portableFiles) {
+            $packagedFile = Join-Path $portableDir $file[1]
+            if (!(Test-Path $packagedFile)) {
+              throw "Portable package is missing: $packagedFile"
+            }
+          }
+
+          Compress-Archive -Path "$portableDir\*" -DestinationPath "${{ github.workspace }}\crossdesk-win-x64-portable-v$env:VERSION.zip"
+
+      - name: Collect release files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $installer = "${{ github.workspace }}\apps\desktop\scripts\windows\crossdesk-win-x64-v$env:VERSION.exe"
+          if (!(Test-Path $installer)) { throw "Missing installer: $installer" }
+          Copy-Item $installer "release\crossdesk-win-x64-v$env:VERSION.exe" -Force
+          $portable = "${{ github.workspace }}\crossdesk-win-x64-portable-v$env:VERSION.zip"
+          if (!(Test-Path $portable)) { throw "Missing portable package: $portable" }
+          Copy-Item $portable "release\crossdesk-win-x64-portable-v$env:VERSION.zip" -Force
+          Get-ChildItem release | Format-Table Name, Length
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: crossdesk-fork-win-x64-v${{ env.VERSION }}
+          path: release/*
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          $tag = "crossdesk-v$env:VERSION"
+          $notes = @"
+          This fork's Windows packages for upstream release v$env:VERSION.
+
+          The Windows client reports upstream version $env:VERSION and downloads from this
+          release, so the packages include this fork's changes rather than the upstream
+          installer. When a newer upstream release is detected but this release does not
+          exist yet, the client reports that the upstream release has not been merged.
+
+          Unsigned build: Windows SmartScreen may warn on first run.
+          "@
+          $flags = @()
+          if ($env:PRERELEASE -eq "true") { $flags += "--prerelease" }
+          # Re-running for the same version replaces the existing assets.
+          gh release view $tag --repo "${{ github.repository }}" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag --repo "${{ github.repository }}" release/* --clobber
+            gh release edit $tag --repo "${{ github.repository }}" --title "CrossDesk fork $env:VERSION" --notes $notes @flags
+          } else {
+            gh release create $tag --repo "${{ github.repository }}" --title "CrossDesk fork $env:VERSION" --notes $notes --target "${{ github.ref_name }}" @flags release/*
+          }

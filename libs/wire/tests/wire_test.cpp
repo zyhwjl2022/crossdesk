@@ -4,6 +4,7 @@
 #include <limits>
 #include <string>
 
+#include <app_version.h>
 #include <display_stream_id.h>
 #include <file_transfer_format.h>
 #include <remote_action.h>
@@ -305,5 +306,30 @@ int main() {
                    crossdesk::ResolveDisplayStreamId("invalid", 3, 1) ==
                        "Display2",
                "display stream fallback changed");
+
+  // The fork release workflow publishes exactly these names, and the Windows
+  // client derives its download URL from the same helpers. A change here breaks
+  // update downloads silently, so pin the contract.
+  ok &= Expect(crossdesk::WindowsReleaseTag("1.7.8-1-20261201") ==
+                   "crossdesk-v1.7.8-1-20261201",
+               "Windows release tag format changed");
+  ok &= Expect(crossdesk::WindowsReleaseAssetName("1.7.8-1-20261201", false) ==
+                   "crossdesk-win-x64-v1.7.8-1-20261201.exe",
+               "Windows installer name changed");
+  ok &= Expect(crossdesk::WindowsReleaseAssetName("1.7.8-1-20261201", true) ==
+                   "crossdesk-win-x64-portable-v1.7.8-1-20261201.zip",
+               "Windows portable package name changed");
+  ok &= Expect(
+      crossdesk::GitHubReleaseAssetUrl(
+          "zyhwjl2022/crossdesk",
+          crossdesk::WindowsReleaseTag("1.7.8-1-20261201"),
+          crossdesk::WindowsReleaseAssetName("1.7.8-1-20261201", false)) ==
+          "https://github.com/zyhwjl2022/crossdesk/releases/download/"
+          "crossdesk-v1.7.8-1-20261201/crossdesk-win-x64-v1.7.8-1-20261201.exe",
+      "Windows release URL changed");
+  ok &= Expect(crossdesk::GitHubReleaseAssetUrl("", "tag", "file").empty() &&
+                   crossdesk::GitHubReleaseAssetUrl("repo", "", "file").empty() &&
+                   crossdesk::GitHubReleaseAssetUrl("repo", "tag", "").empty(),
+               "incomplete release coordinates should not build a URL");
   return ok ? 0 : 1;
 }

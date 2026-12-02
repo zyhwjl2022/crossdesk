@@ -2356,12 +2356,17 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_open_manual_download([this] {
     const auto& latest = update_checker_->latest();
+    // A build that has not caught up with the upstream release has no package
+    // to download; the UI disables the action, and this guard keeps any other
+    // entry point from opening the upstream installer.
+    if (latest && !latest->download_available) return;
     OpenUrl(latest && !latest->download_url.empty() ? latest->download_url
                                                    : "https://crossdesk.cn");
   });
   main->on_open_download([this, main] {
 #if CROSSDESK_HAS_UPDATER
     const auto& latest = update_checker_->latest();
+    if (latest && !latest->download_available) return;
     if (updater_ && updater_->busy()) return;
     if (updater_ && latest && updater_->Available(latest->update_envelope)) {
       main->set_about_open(false);
@@ -3900,6 +3905,14 @@ void GuiApplication::SyncMainWindow() {
     main->set_signal_tls_error(signal_status_ ==
                                     MiniRtcSignalStatus::MiniRtcSignalTlsCertError);
     main->set_update_available(update_available_);
+    {
+      // The release this build reports may not exist in our own repository
+      // yet, in which case there is nothing this build can download.
+      const auto& latest = update_checker_->latest();
+      const bool unavailable = latest && !latest->download_available;
+      for (const auto& window : {ui_->main, ui_->wall})
+        window->set_update_download_unavailable(unavailable);
+    }
     switch (update_checker_->status()) {
       case UpdateChecker::Status::Idle:
         main->set_update_check_status(ui::UpdateCheckStatus::Idle);
