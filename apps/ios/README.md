@@ -276,6 +276,10 @@ waiting for the App Store listing. Two fork-owned workflows do that:
   builds, and only fast-forwards the branch once the build succeeded. A merge
   conflict outside submodules stops the run and opens an issue.
 
+Both files must also exist on the repository's default branch
+(`feat/windows-enhancements`): GitHub only registers a workflow, and only
+honours its `schedule`, from that branch.
+
 Each release carries two files:
 
 | File | Contents |

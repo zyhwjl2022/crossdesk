@@ -14,7 +14,7 @@
 
 - 合并后先跑 `python3 localization/generate.py --check` 确认本地化资源同步，再用 `slint-viewer` 校验改动过的 `.slint` 文件语法。
 - 冲突解决时优先保留上游实现：若上游已实现同一功能，删除我们的版本而不是并行维护两套。
-- 编译门禁是 `.github/workflows/fork-release.yml` 的 Windows 构建。
+- 编译门禁是 `.github/workflows/fork-release.yml` 的 Windows 构建；iOS 侧对应 `fork-ios.yml` 的未签名构建。
 
 ## 只构建 Windows 与 iOS
 

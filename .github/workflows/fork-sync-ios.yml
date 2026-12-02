@@ -37,8 +37,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The branch this fork maintains for iOS. It is not the repository default
-  # (mcp), which still tracks the upstream baseline.
+  # The branch this fork maintains for iOS. The repository default is
+  # feat/windows-enhancements (the Windows branch), so this workflow is
+  # triggered from that branch while merging into this one.
   FORK_BRANCH: feat/ios-enhancements
 
 jobs:
@@ -69,7 +70,7 @@ jobs:
           # has answered 403 on this repository.
           tag="$(gh api repos/kunkundi/crossdesk/releases/latest --jq '.tag_name')"
           version="${tag#v}"
-          if [[ ! "${version}" =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+)?(-[0-9]{8})?$ ]]; then
+          if [[ ! "${version}" =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+-[0-9]{8}|-[0-9]{8}-[0-9]+|-[0-9]+|-[0-9]{8})?$ ]]; then
             echo "::error::unexpected upstream release tag: ${tag}"
             exit 1
           fi
@@ -95,9 +96,22 @@ jobs:
           # version. It is deliberately platform-specific: the Windows sync
           # publishes crossdesk-v<version>, so an iOS-only failure is retried
           # here instead of being masked by an existing Windows release.
+          #
+          # A published release is not enough on its own. The build publishes
+          # before `promote` fast-forwards the branch, so a release whose
+          # promote step failed would otherwise look finished while our branch
+          # still lacks the commit it was built from. Require the tag to be
+          # contained in the branch as well, so that case is retried.
           if gh release view "crossdesk-ios-v${VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "needed=false" >> "$GITHUB_OUTPUT"
-            echo "crossdesk-ios-v${VERSION} is already published; nothing to do"
+            git fetch --no-tags origin "${FORK_BRANCH}" "refs/tags/crossdesk-ios-v${VERSION}:refs/tags/crossdesk-ios-v${VERSION}" || true
+            if git rev-parse -q --verify "refs/tags/crossdesk-ios-v${VERSION}" >/dev/null &&
+               git merge-base --is-ancestor "refs/tags/crossdesk-ios-v${VERSION}" FETCH_HEAD; then
+              echo "needed=false" >> "$GITHUB_OUTPUT"
+              echo "crossdesk-ios-v${VERSION} is published and contained in ${FORK_BRANCH}; nothing to do"
+              exit 0
+            fi
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "crossdesk-ios-v${VERSION} is published but not contained in ${FORK_BRANCH}; retrying"
           else
             echo "needed=true" >> "$GITHUB_OUTPUT"
             echo "crossdesk-ios-v${VERSION} is missing; a build is needed"

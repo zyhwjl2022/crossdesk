@@ -55,6 +55,12 @@ on:
 permissions:
   contents: write
 
+# A manual dispatch can race the scheduled sync; both publish the same tag and
+# work branch, so serialise them instead of letting one clobber the other.
+concurrency:
+  group: fork-ios-${{ inputs.upstream_version || github.ref_name }}
+  cancel-in-progress: false
+
 env:
   XMAKE_MIN_VERSION: "3.1.1"
   IOS_DEPLOYMENT_TARGET: "16.0"
@@ -100,7 +106,7 @@ jobs:
           fi
           # The app's MARKETING_VERSION must stay a plain numeric version, and
           # the same shape keeps the desktop and iOS release names in step.
-          if [[ ! "${VERSION}" =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+)?(-[0-9]{8})?$ ]]; then
+          if [[ ! "${VERSION}" =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+-[0-9]{8}|-[0-9]{8}-[0-9]+|-[0-9]+|-[0-9]{8})?$ ]]; then
             echo "::error::unexpected version: ${VERSION}"
             exit 1
           fi
@@ -136,6 +142,17 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+
+      - name: Record the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No hard pin: the runner image rolls its Xcode patch version, and a
+          # fixed EXPECTED_IOS_SDK would fail every build after an image update.
+          # Log it instead so the artifact's toolchain stays traceable.
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          xcrun --sdk iphoneos --show-sdk-path
 
       - name: Check shared client version
         if: hashFiles('scripts/version.py') != ''
@@ -287,6 +304,17 @@ jobs:
             echo "Unexpected minimum iOS version: expected ${IOS_DEPLOYMENT_TARGET}, got ${MINIMUM_OS}" >&2
             exit 1
           fi
+
+          # The recorded source must describe exactly this checkout. A dirty
+          # tree means the published artifact cannot be rebuilt from the tag.
+          python3 - "${APP_PATH}" <<'PY'
+          import json, sys
+          from pathlib import Path
+          metadata = json.loads((Path(sys.argv[1]) / "SourceMetadata.json").read_text())
+          if metadata["isModified"]:
+              raise SystemExit("SourceMetadata.json reports a modified checkout")
+          print(f"Recorded source revision: {metadata['revision']}")
+          PY
 
           python3 apps/ios/scripts/verify_app_bundle.py "${APP_PATH}" \
             --dsym-dir "${DERIVED_DATA}/Build/Products/Release-iphoneos"
