@@ -146,7 +146,8 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
       {
         std::lock_guard version_lock(props->remote_version_mutex_);
         changed = props->modifier_swap_.Apply(remapped,
-            swap_macos_ctrl_cmd && props->remote_platform_ == HostPlatform::MacOS);
+            swap_macos_ctrl_cmd &&
+                MacosModifierSwap::AppliesTo(props->remote_platform_));
       }
       if (changed) remapped_message = remapped.to_json();
     }
@@ -201,7 +202,7 @@ bool GuiRuntime::PrepareSharedGuiIdentity(bool import_existing,
     }
     if (identity) {
       if (!import_existing ||
-          config_center_->ApplySharedHostConfig(identity->HostConfig(), &retryable) == 0) {
+          config_center_->ApplySharedHostConfig(identity->HostConfig(), &retryable, true) == 0) {
         break;
       }
       error = retryable ? "Cannot save shared host configuration"
@@ -252,6 +253,8 @@ bool GuiRuntime::PublishSharedIdentity(bool include_config) {
 }
 
 int GuiRuntime::CreateConnectionPeer() {
+  // The managed frontend peer is a local IPC proxy and never calls MiniRtcInit.
+  if (!managed_host_frontend_ && !IdConnectionsAllowed()) return 0;
   // Tick retries after the old peer's leave notification and socket shutdown.
   if (connection_peer_cleanup_.valid()) return 0;
   {

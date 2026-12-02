@@ -83,6 +83,12 @@ The UDP range includes both endpoints. Publish each UDP port under the same numb
 
 **Mode and availability:** the selected mode is remembered at the next launch. Switching back to ID mode changes the connection controls and recent list while IP listeners keep running. To stop direct IP, clear **Enable direct IP** in Settings and save. This disconnects IP sessions, releases listening ports, returns to ID mode, and hides the mode button. Existing ID sessions continue; IP passwords, ports, and recent records are retained for re-enabling.
 
+**IP direct only:** In **Settings → General → Network**, turn on **IP direct only** and save. This setting defaults to off. Turning it on stops official and self-hosted ID signaling, disconnects existing and pending ID sessions, and blocks new ID sessions. Do not enable it while relying on an ID session as your only way to reach the computer. IP listeners, active IP sessions, the direct IP password, and the trusted-device restriction stay unchanged; a LAN or VPN such as Tailscale still needs working TCP and UDP paths. Turn the setting off to restore ID access with the saved identity and server configuration. Save that change separately before turning off the IP listener.
+
+- **Windows:** If CrossDesk uses the persistent host, wait until the main window confirms **IP direct only**. A missing or incompatible host cannot confirm or change the setting; use a matching desktop/host release. While IP-only is enabled, **there is no remote access before Windows sign-in and GUI startup**: the persistent host does not use ID and the user GUI owns the IP listener. This setting does not control separate installations, older builds, or other profiles.
+- **Linux:** The graphical desktop watchdog restarts the same profile and preserves the setting. Linux headless mode exits with that profile rather than falling back to ID. A different user or separate XDG profile has its own settings.
+- **This is not a network firewall.** ID password changes, device presence, and announcements require signaling and are unavailable in IP-only mode. IP passwords and trusted-device authentication still work locally. Independent app update checks and links can still use the network.
+
 ### Connect from a browser
 
 1. Keep CrossDesk running and connected to the server on the host computer.
@@ -182,7 +188,7 @@ Use your microphone in a call, recording, or browser app on the remote computer.
 | --- | --- | --- |
 | macOS | `CrossDesk Microphone` | The CrossDesk installer includes the virtual microphone. |
 | Windows | `CABLE Output (VB-Audio Virtual Cable)` | Install the standard VB-CABLE driver. CrossDesk sends audio to `CABLE Input`. [Download VB-CABLE](https://vb-audio.com/Cable/) |
-| Linux | `CrossDesk-Microphone` | Create the device in the desktop user’s audio session using the commands below. |
+| Linux | `CrossDesk-Microphone` | CrossDesk creates the device in the desktop user's audio session when sharing starts. |
 
 <a id="macos-virtual-microphone"></a>
 
@@ -199,16 +205,11 @@ Open macOS **System Settings → Sound → Input**. If `CrossDesk Microphone` is
 
   Once the device appears in **Sound → Input**, reopen the recording app and select `CrossDesk Microphone`. If the system still does not list the device, restart the Mac.
 
-#### Create the device on a Linux host
+#### Select the microphone on a Linux host
 
-Run the following commands in the desktop user’s PulseAudio or PipeWire-Pulse session. Run them once per audio server session.
+The host needs a running PulseAudio or PipeWire-Pulse session. Start sharing on the controller, then select `CrossDesk-Microphone` in the host app’s input device list. If the app was already open, refresh its device list or reopen its audio settings.
 
-```sh
-pactl load-module module-null-sink sink_name=crossdesk_mic_feed sink_properties=device.description=CrossDesk-Microphone-Feed rate=48000 channels=1 channel_map=mono
-pactl load-module module-remap-source master=crossdesk_mic_feed.monitor source_name=crossdesk_microphone source_properties=device.description=CrossDesk-Microphone
-```
-
-Each command prints a module ID. To remove the device, run `pactl unload-module ID` for the second module, then for the first.
+When sharing stops or the controller disconnects, CrossDesk removes the devices it created. If you created the virtual microphone manually using the earlier guide, CrossDesk reuses it and leaves it available.
 
 ### Browse directories and transfer files
 
@@ -228,7 +229,7 @@ Network status shows the target acknowledged by the host, the rate of decoded fr
 
 Adjust horizontal and vertical scrolling under **Video settings → Scroll sensitivity**. The controller remembers the value for each host and restores it on reconnect. DeskHub group control uses each host’s own scroll sensitivity.
 
-When controlling macOS from Windows or Linux, you can enable **Swap Ctrl and Command** under **Video settings** (or **Settings → Keyboard** in the main window) to map local `Ctrl` to remote `Command` and the Windows `Win` key or Linux `Super` key to remote `Control`.
+When controlling macOS from Windows or Linux, you can enable **Swap Ctrl and Command** under **Video settings** (or **Settings → Keyboard** in the main window) to map local `Ctrl` to remote `Command` and the Windows `Win` key or Linux `Super` key to remote `Control`. When controlling Windows or Linux from macOS, the same setting maps local `Command` to remote `Ctrl` and local `Control` to remote `Win` or `Super`.
 
 For Windows, macOS, and Linux X11 hosts, **Video settings → Resolution** also lists supported desktop resolutions for the selected monitor. Changes take effect without reconnecting; when the last controller disconnects, the display mode from before the first change is restored. Linux requires X11 capture and a RandR-capable display server. Wayland, XWayland, and custom scaling or panning configurations are not supported. Choices come from the monitor or virtual display server; no additional modes are created for virtual screens that expose only one mode.
 
@@ -254,8 +255,10 @@ Open **☰ → Settings** in the top-right corner, choose **General / DeskHub**,
 | Video Encode Format | The default H.264 / H.265 setting prefers H.265 when both peers support it and otherwise uses H.264. You can also select AV1. Windows and CUDA-enabled Linux x86-64 builds support hardware AV1 encoding and decoding on compatible GPUs. Macs encode AV1 with SVT-AV1 and can decode it in hardware on supported models. Desktop software fallbacks are SVT-AV1 for encoding and dav1d for decoding. |
 | Low-load encoding | On by default. New desktop connections prefer the encoder’s low-load settings when available. |
 | Pause video when minimized | On by default. Minimizing a regular control window reduces local video decoding work. Remote audio stays on when the window loses focus or is minimized. Use the speaker button in the session toolbar to mute it. |
+| Swap Ctrl and Command on Windows and Linux | Available on macOS, off by default. When controlling Windows or Linux, `Command` sends `Ctrl` and `Control` sends `Win` or `Super`. You can also change this in the session toolbar’s Video settings menu. |
 | Swap Ctrl and Command on macOS | Available on Windows and Linux, off by default. When controlling macOS, `Ctrl` sends `Command` and `Win` or `Super` sends `Control`. You can also change this in the session toolbar’s Video settings menu. |
 | Enable direct IP | Enabled by default; saving starts or stops direct IP immediately. Disabling disconnects IP sessions, stops listeners, and hides the mode button; the choice persists across restarts |
+| IP direct only | Off by default; stops ID signaling and ends ID sessions while keeping IP listeners and sessions. Persists across restarts; confirmed by the persistent host on Windows |
 | Force Relay | When off, automatically select a connection path with P2P and TURN relay fallback; when on, use relay connections only |
 | Save remote screen previews | On by default. When disabled, the thumbnail area shows the remote device’s platform and existing previews are cleared; connection records and passwords are preserved |
 | Privacy screen on connect | Off by default. Enable it to turn on the privacy screen when a controller connects. The controller can also toggle it from the session toolbar. |

@@ -83,6 +83,12 @@ UDP 范围包含两个端点，容器内外的 UDP 端口号须一一相同。�
 
 **模式和开关：** 模式切换会保存，下次启动沿用。切回 ID 模式仅切换连接入口和近期记录，IP 监听仍然运行。需要停止 IP 直连时，在设置中取消“启用 IP 直连”并保存：程序会断开现有 IP 直连会话、释放监听端口、回到 ID 模式并隐藏模式按钮；原有 ID 会话继续运行，IP 密码、端口及近期记录保留。重新启用后沿用这些设置。
 
+**仅 IP 直连：** 在“设置 → 常规 → 网络连接”启用“仅 IP 直连”并保存。默认关闭；启用后不再使用官方或自建 ID 信令，现有及连接中的 ID 会话会断开，新的 ID 会话无法建立。启用前请结束重要的 ID 会话，尤其不要通过该 ID 会话独占管理远端电脑。IP 监听、已有 IP 会话、直连密码与可信设备限制都不变；可继续通过 TCP、UDP 互通的 LAN 或 VPN（例如 Tailscale）连接。关闭此设置可恢复 ID，无需重新配置已经保存的服务器或身份；如需再关闭 IP 监听，请先单独保存对“仅 IP 直连”的关闭操作。
+
+- **Windows：** 有常驻宿主时，等主窗口显示“仅 IP 直连已生效”再依赖此设置。如果宿主未连接或版本不兼容，不能更改或确认该设置；应使用同版本安装版及宿主。启用后 Windows 登录并启动 GUI 前**没有远控入口**：宿主不使用 ID，IP 监听在用户 GUI 中运行。此设置不控制其他独立安装、旧版本或不属于此配置的进程。
+- **Linux：** 图形桌面的异常退出守护进程重启同一配置，设置仍生效。以终端无头模式运行同一启用配置时会退出而不是回退到 ID；使用独立用户或不同 XDG 目录的配置不受影响。
+- **此设置不是网络防火墙。** ID 密码变更、设备在线查询和公告依赖信令，在此模式下不可用；IP 密码和可信设备认证在本机处理。独立的应用版本检查及打开网页等操作仍可联网。
+
 ### 从浏览器连接
 
 1. 保持被控电脑上的 CrossDesk 运行，并确认已连接服务器。
@@ -182,7 +188,7 @@ H.265 在 Windows 上可使用 Media Foundation 或启用 CUDA 的 NVIDIA 编解
 | --- | --- | --- |
 | macOS | `CrossDesk Microphone` | 内置虚拟麦克风随 CrossDesk 安装包一起安装。 |
 | Windows | `CABLE Output (VB-Audio Virtual Cable)` | 安装标准版 VB-CABLE。CrossDesk 将声音写入 `CABLE Input`。[VB-CABLE 下载](https://vb-audio.com/Cable/) |
-| Linux | `CrossDesk-Microphone` | 在桌面用户的音频会话中创建设备，命令见下文。 |
+| Linux | `CrossDesk-Microphone` | 开启共享时，CrossDesk 会在桌面用户的音频会话中自动创建设备。 |
 
 <a id="macos-virtual-microphone"></a>
 
@@ -199,16 +205,11 @@ H.265 在 Windows 上可使用 Media Foundation 或启用 CUDA 的 NVIDIA 编解
 
   等设备出现在 **声音 → 输入** 后，重新打开录音应用并选择 `CrossDesk Microphone`。如果系统仍未列出设备，再重启 Mac。
 
-#### 在被控 Linux 电脑上创建设备
+#### 在被控 Linux 电脑上选择麦克风
 
-在桌面用户的 PulseAudio 或 PipeWire-Pulse 会话中执行以下命令。每个音频服务会话执行一次即可。
+被控端需要运行 PulseAudio 或 PipeWire-Pulse。先在控制端开启共享，再在被控端应用的输入设备列表中选择 `CrossDesk-Microphone`。如果应用已经打开，可以刷新设备列表或重新打开音频设置。
 
-```sh
-pactl load-module module-null-sink sink_name=crossdesk_mic_feed sink_properties=device.description=CrossDesk-Microphone-Feed rate=48000 channels=1 channel_map=mono
-pactl load-module module-remap-source master=crossdesk_mic_feed.monitor source_name=crossdesk_microphone source_properties=device.description=CrossDesk-Microphone
-```
-
-每条命令会返回一个模块编号。移除设备时，先用 `pactl unload-module 编号` 卸载第二个模块，再卸载第一个。
+关闭共享或断开连接后，CrossDesk 会移除本次创建的设备。如果此前按旧版指南手工创建了虚拟麦克风，CrossDesk 会复用并保留它。
 
 ### 浏览目录与传输文件
 
@@ -228,7 +229,7 @@ pactl load-module module-remap-source master=crossdesk_mic_feed.monitor source_n
 
 在**画面设置 → 滚轮灵敏度**中调整水平和垂直滚动速度。控制端会为这台被控设备记住设置，下次连接时自动恢复。桌面墙群控时，各设备使用各自的滚轮灵敏度。
 
-从 Windows 或 Linux 控制 macOS 时，可在**画面设置 → 互换 Ctrl 与 Command**（或主窗口 **设置 → 键盘**）中开启键位互换，将本地 `Ctrl` 映射为远端 `Command`，将 Windows 的 `Win` 键或 Linux 的 `Super` 键映射为远端 `Control`。
+从 Windows 或 Linux 控制 macOS 时，可在**画面设置 → 互换 Ctrl 与 Command**（或主窗口 **设置 → 键盘**）中开启键位互换，将本地 `Ctrl` 映射为远端 `Command`，将 Windows 的 `Win` 键或 Linux 的 `Super` 键映射为远端 `Control`。从 macOS 控制 Windows 或 Linux 时，也可在同一位置开启，将本地 `Command` 映射为远端 `Ctrl`，将本地 `Control` 映射为远端 `Win` 或 `Super`。
 
 被控端为 Windows、macOS 或 Linux X11 时，还可在 **画面设置 → 分辨率** 中选择当前显示器支持的桌面分辨率。调整无需重连，最后一个控制端断开后会恢复连接期间首次调整前的显示模式。Linux 需要使用 X11 采集及支持 RandR 的显示服务器；Wayland、XWayland 和使用自定义缩放或平移的显示配置暂不支持。可选分辨率由显示器或虚拟显示服务器提供，仅提供一个模式的虚拟屏不会额外生成模式。
 
@@ -254,8 +255,10 @@ pactl load-module module-remap-source master=crossdesk_mic_feed.monitor source_n
 | 视频编码格式 | 默认 H.264 / H.265，两端支持时优先 H.265，否则使用 H.264。也可选择 AV1。Windows 和启用 CUDA 的 Linux x86-64 可在兼容硬件上使用 AV1 硬编和硬解。macOS 使用 SVT-AV1 编码，支持的机型可硬解。桌面端缺少 AV1 硬编或硬解时，分别使用 SVT-AV1 或 dav1d |
 | 低负载编码 | 默认开启，从下一次桌面连接起优先使用编码器支持的低负载设置 |
 | 最小化时暂停视频 | 默认开启，最小化普通控制窗口可减少本机视频解码开销。已开启的远端声音在窗口失焦或最小化时仍会播放，需要静音时点击会话工具栏的扬声器 |
+| 控制 Windows 或 Linux 时互换 Ctrl 与 Command | macOS 客户端可用，默认关闭。控制 Windows 或 Linux 时，`Command` 对应 `Ctrl`，`Control` 对应 `Win` 或 `Super`。也可在会话工具栏的画面设置中即时切换 |
 | 控制 macOS 时互换 Ctrl 与 Command | Windows 和 Linux 客户端可用，默认关闭。控制 macOS 时，`Ctrl` 对应 `Command`，`Win` 或 `Super` 对应 `Control`。也可在会话工具栏的画面设置中即时切换 |
 | 启用 IP 直连 | 默认开启；保存后即时启停 IP 直连。关闭会断开 IP 会话、停止监听并隐藏主窗口模式按钮，重启后保持 |
+| 仅 IP 直连 | 默认关闭；保存后结束 ID 会话、停用 ID 信令，保留 IP 会话及监听。重启后保持；Windows 常驻宿主需确认 |
 | 强制中继连接 | 关闭时自动选择连接方式，允许 P2P 和 TURN 中继回退；开启时仅通过中继连接 |
 | 保存远程画面预览 | 默认开启，保存远程画面预览；关闭后缩略图区域显示被控端平台，并清除已有预览，保留连接记录和密码 |
 | 被连接时开启隐私屏 | 默认关闭。开启后，本机被远程连接时会自动启用隐私屏。会话中也可从控制端工具栏切换 |
