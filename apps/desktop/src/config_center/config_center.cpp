@@ -211,6 +211,16 @@ int ConfigCenter::Load(LoadMode mode) {
                       disable_receiver_padding_probing_);
     persist_config_migration = true;
   }
+  // The Ctrl/Command swap now defaults on, but an existing file already
+  // carries the old value, so the new default would never reach an installed
+  // copy. Adopt it once, then leave the user's own choice alone.
+  if (!ini_->GetValue(section_, "swap_macos_ctrl_cmd_default_v2", nullptr)) {
+    ini_->SetValue(section_, "swap_macos_ctrl_cmd_default_v2", "1");
+    // The marker above makes this a single override, so a choice made after
+    // the upgrade is never revisited.
+    ini_->SetBoolValue(section_, "swap_macos_ctrl_cmd", true);
+    persist_config_migration = true;
+  }
   // Populate old configurations and repair invalid values so the file shows
   // the estimates that will actually be used for subsequent connections.
   for (const auto& entry :
@@ -261,8 +271,10 @@ int ConfigCenter::Load(LoadMode mode) {
       ini_->GetBoolValue(section_, "save_remote_previews", true));
   pause_video_when_minimized_.store(
       ini_->GetBoolValue(section_, "pause_video_when_minimized", true));
+  // Default on: a Windows or Linux keyboard controls a Mac more naturally when
+  // Ctrl reaches Command, which is where the muscle memory expects it.
   swap_macos_ctrl_cmd_.store(
-      ini_->GetBoolValue(section_, "swap_macos_ctrl_cmd", false));
+      ini_->GetBoolValue(section_, "swap_macos_ctrl_cmd", true));
   network_status_pinned_.store(
       ini_->GetBoolValue(section_, "network_status_pinned", false));
   auto read_sensitivity = [&](const char* key) {
