@@ -1,0 +1,405 @@
+name: Publish fork iOS release
+
+# Builds this fork's unsigned iOS app and publishes it to a GitHub release
+# named "crossdesk-ios-v<version>".
+#
+# The artifact is an UNSIGNED arm64 build. GitHub Actions has no Apple signing
+# identity, so an unsigned .ipa cannot be installed by the normal App Store or
+# developer path: it is meant for sideloading tools (AltStore/SideStore,
+# TrollStore, Sideloadly, ...) that re-sign it with the user's own certificate,
+# or for source/audit purposes. The archive also ships the source metadata and
+# third-party notices that correspond to this fork's checkout.
+#
+# The tag prefix "crossdesk-ios-v" cannot collide with upstream's "ios-v*" tags
+# that this fork also fetches.
+#
+# Run it after merging an upstream release, or to rebuild the current version.
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_version:
+        description: "Version to build, e.g. 1.7.8-1-20261201. Leave blank to use the latest upstream release."
+        required: false
+        type: string
+      ref:
+        description: "Branch to build from. Leave blank to use the branch this workflow runs on."
+        required: false
+        type: string
+      prerelease:
+        description: "Mark the release as a pre-release."
+        required: false
+        type: boolean
+        default: false
+  # Called by fork-sync.yml after merging an upstream release.
+  workflow_call:
+    inputs:
+      upstream_version:
+        description: "Version to build."
+        required: true
+        type: string
+      ref:
+        description: "Branch to build from."
+        required: true
+        type: string
+      prerelease:
+        description: "Mark the release as a pre-release."
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: "The version that was published."
+        value: ${{ jobs.resolve-version.outputs.version }}
+
+permissions:
+  contents: write
+
+# A manual dispatch can race the scheduled sync; both publish the same tag and
+# work branch, so serialise them instead of letting one clobber the other.
+concurrency:
+  group: fork-ios-${{ inputs.upstream_version || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  XMAKE_MIN_VERSION: "3.1.1"
+  IOS_DEPLOYMENT_TARGET: "16.0"
+
+jobs:
+  resolve-version:
+    name: Resolve version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      ref: ${{ steps.ref.outputs.ref }}
+    steps:
+      - name: Resolve the branch to build
+        id: ref
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          # A manual dispatch may leave this empty; a caller always sets it.
+          if [[ -n "${REQUESTED}" ]]; then
+            echo "ref=${REQUESTED}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED: ${{ inputs.upstream_version }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${REQUESTED}" ]]; then
+            VERSION="${REQUESTED#v}"
+          else
+            # GitHub publishes the newest non-draft release; the upstream
+            # version endpoint is slower and sometimes truncates its body.
+            # The token matters: the anonymous quota is shared per runner IP.
+            VERSION="$(gh api repos/kunkundi/crossdesk/releases/latest --jq '.tag_name')"
+            VERSION="${VERSION#v}"
+          fi
+          # The app's MARKETING_VERSION must stay a plain numeric version, and
+          # the same shape keeps the desktop and iOS release names in step.
+          if [[ ! "${VERSION}" =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+-[0-9]{8}|-[0-9]{8}-[0-9]+|-[0-9]+|-[0-9]{8})?$ ]]; then
+            echo "::error::unexpected version: ${VERSION}"
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Building fork iOS release for ${VERSION}"
+
+  build-ios:
+    name: Build and publish unsigned iOS app
+    needs: resolve-version
+    # GitHub-hosted arm64 macOS image; an Apple Silicon host is required to
+    # compile the arm64 native dependencies. Xcode 27 is the default image
+    # toolchain, so no xcode-select switch is needed and a rolling Xcode patch
+    # version cannot break the build.
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.resolve-version.outputs.version }}
+      DERIVED_DATA: ${{ github.workspace }}/apps/ios/DerivedData
+      # Point the recorded source links at this fork instead of upstream.
+      CROSSDESK_SOURCE_REPOSITORY: https://github.com/${{ github.repository }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          # A reusable workflow inherits the caller's ref, which may be the
+          # default branch; always build the branch the caller asked for.
+          ref: ${{ needs.resolve-version.outputs.ref }}
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Record the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No hard pin: the runner image rolls its Xcode patch version, and a
+          # fixed EXPECTED_IOS_SDK would fail every build after an image update.
+          # Log it instead so the artifact's toolchain stays traceable.
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Check shared client version
+        if: hashFiles('scripts/version.py') != ''
+        run: python3 scripts/version.py check client
+
+      - name: Resolve the app version
+        id: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The bundle's MARKETING_VERSION is the numeric part only, exactly as
+          # the upstream iOS workflow derives it. The release tag and the asset
+          # names keep the full upstream version, because that is what makes
+          # them unique: upstream publishes 1.7.8-20261201 and 1.7.8-1-20261201
+          # whose numeric prefix is the same 1.7.8.
+          MARKETING="${VERSION%%-*}"
+          if [[ ! "${MARKETING}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::invalid iOS marketing version derived from ${VERSION}: ${MARKETING}"
+            exit 1
+          fi
+          # Guard against the manifest and the Xcode project drifting apart.
+          DECLARED="$(python3 scripts/version.py show ios --field version)"
+          if [[ "${DECLARED}" != "${MARKETING}" ]]; then
+            echo "::error::iOS version mismatch: scripts/version.py says ${DECLARED}, release ${VERSION} implies ${MARKETING}"
+            exit 1
+          fi
+          echo "marketing=${MARKETING}" >> "$GITHUB_OUTPUT"
+          echo "iOS app version: ${MARKETING} (release ${VERSION})"
+
+      - name: Install Python build tools
+        shell: bash
+        run: |
+          # Xmake only accepts the host Python when all three modules exist;
+          # otherwise it falls back to compiling another Python from source.
+          if ! python3 -c 'import setuptools, wheel, pip' >/dev/null 2>&1; then
+            python3 -m pip install setuptools wheel
+          fi
+
+      - name: Ensure minimum Xmake version
+        uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: ${{ env.XMAKE_MIN_VERSION }}
+          cache-key: ios
+
+      - name: Set native dependency cache key
+        id: native-cache-key
+        shell: bash
+        env:
+          CACHE_ENVIRONMENT: ${{ runner.os }}-${{ runner.arch }}-ios-arm64-fork-source-v1-min16-xmake${{ env.XMAKE_MIN_VERSION }}-python${{ steps.python.outputs.python-version }}
+          RECIPE_HASH: ${{ hashFiles('apps/ios/scripts/build_minirtc_ios.sh', 'deps/submodules/minirtc/thirdparty/**') }}
+          DEPENDENCY_HASH: ${{ hashFiles('xmake.lua', 'deps/submodules/minirtc/xmake.lua') }}
+        run: |
+          image="${ImageVersion:?Missing GitHub runner image version}"
+          prefix="${CACHE_ENVIRONMENT}-image${image}-${RECIPE_HASH}-"
+          printf 'image=%s\nprefix=%s\nkey=%s%s\n' "$image" "$prefix" "$prefix" "$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native dependencies
+        id: native-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: apps/ios/.xmake/packages
+          key: ${{ steps.native-cache-key.outputs.key }}
+          restore-keys: ${{ steps.native-cache-key.outputs.prefix }}
+
+      # Xcode buffers Run Script output until the phase finishes. Build the
+      # native archives here so dependency downloads and compiler commands are
+      # streamed to Actions; the Xcode phase then reuses the same build products.
+      - name: Build iOS native dependencies
+        timeout-minutes: 60
+        shell: bash
+        env:
+          CONFIGURATION: Release
+          PLATFORM_NAME: iphoneos
+          CURRENT_ARCH: arm64
+          CROSSDESK_NATIVE_VERBOSE: "1"
+        run: |
+          set -o pipefail
+          (
+            trap 'kill "${SLEEP_PID:-}" 2>/dev/null || true; exit 0' TERM INT
+            while true; do
+              sleep 60 &
+              SLEEP_PID=$!
+              wait "${SLEEP_PID}" || exit 0
+              echo "iOS native build still running at $(date -u +%FT%TZ)"
+            done
+          ) &
+          MONITOR_PID=$!
+          trap 'kill "${MONITOR_PID}" 2>/dev/null || true; wait "${MONITOR_PID}" 2>/dev/null || true' EXIT
+          apps/ios/scripts/build_minirtc_ios.sh 2>&1 | \
+            tee "${RUNNER_TEMP}/ios-native-build.log"
+
+      - name: Save native dependencies
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: apps/ios/.xmake/packages
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+
+      - name: Build CrossDesk Mobile
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          xcodebuild \
+            -project apps/ios/CrossDeskMobile.xcodeproj \
+            -scheme CrossDeskMobile \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "${DERIVED_DATA}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            MARKETING_VERSION="${{ steps.app.outputs.marketing }}" \
+            IPHONEOS_DEPLOYMENT_TARGET="${IOS_DEPLOYMENT_TARGET}" \
+            build 2>&1 | tee "${RUNNER_TEMP}/ios-app-build.log"
+
+      - name: Upload iOS build diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: ios-build-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ios-native-build.log
+            ${{ runner.temp }}/ios-app-build.log
+            ~/.xmake/cache/packages/**/logs/*.txt
+            ~/.xmake/cache/packages/**/meson-logs/meson-log.txt
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+      - name: Verify CrossDesk Mobile
+        shell: bash
+        run: |
+          APP_PATH="${DERIVED_DATA}/Build/Products/Release-iphoneos/CrossDeskMobile.app"
+          EXECUTABLE_PATH="${APP_PATH}/CrossDeskMobile"
+          INFO_PLIST="${APP_PATH}/Info.plist"
+
+          if [[ ! -x "${EXECUTABLE_PATH}" ]]; then
+            echo "CrossDeskMobile executable is missing from ${APP_PATH}" >&2
+            exit 1
+          fi
+
+          xcrun lipo "${EXECUTABLE_PATH}" -verify_arch arm64
+          APP_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${INFO_PLIST}")
+          if [[ "${APP_VERSION}" != "${{ steps.app.outputs.marketing }}" ]]; then
+            echo "Unexpected iOS app version: expected ${{ steps.app.outputs.marketing }}, got ${APP_VERSION}" >&2
+            exit 1
+          fi
+          MINIMUM_OS=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "${INFO_PLIST}")
+          if [[ "${MINIMUM_OS}" != "${IOS_DEPLOYMENT_TARGET}" ]]; then
+            echo "Unexpected minimum iOS version: expected ${IOS_DEPLOYMENT_TARGET}, got ${MINIMUM_OS}" >&2
+            exit 1
+          fi
+
+          # The recorded source must describe exactly this checkout. A dirty
+          # tree means the published artifact cannot be rebuilt from the tag.
+          python3 - "${APP_PATH}" <<'PY'
+          import json, sys
+          from pathlib import Path
+          metadata = json.loads((Path(sys.argv[1]) / "SourceMetadata.json").read_text())
+          if metadata["isModified"]:
+              raise SystemExit("SourceMetadata.json reports a modified checkout")
+          print(f"Recorded source revision: {metadata['revision']}")
+          PY
+
+          python3 apps/ios/scripts/verify_app_bundle.py "${APP_PATH}" \
+            --dsym-dir "${DERIVED_DATA}/Build/Products/Release-iphoneos"
+          xcrun lipo -info "${EXECUTABLE_PATH}"
+          echo "Minimum iOS version: ${MINIMUM_OS}"
+
+      - name: Package CrossDesk Mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="${DERIVED_DATA}/Build/Products/Release-iphoneos/CrossDeskMobile.app"
+          ARTIFACT_NAME="crossdesk-ios-arm64-unsigned-${VERSION}"
+          PACKAGE_DIR="${RUNNER_TEMP}/${ARTIFACT_NAME}"
+          ZIP_FILE="${GITHUB_WORKSPACE}/${ARTIFACT_NAME}.zip"
+          IPA_FILE="${GITHUB_WORKSPACE}/crossdesk-ios-arm64-unsigned-${VERSION}.ipa"
+
+          mkdir -p "${PACKAGE_DIR}"
+          cp -R "${APP_PATH}" "${PACKAGE_DIR}/"
+          cp apps/ios/licenses/sources.json "${PACKAGE_DIR}/ThirdPartySources.json"
+          cp apps/ios/licenses/OPEN_SOURCE_NOTICE.txt "${PACKAGE_DIR}/OPEN_SOURCE_NOTICE.txt"
+          cp "${APP_PATH}/SourceMetadata.json" "${PACKAGE_DIR}/SourceMetadata.json"
+
+          for DSYM_NAME in CrossDeskMobile.app.dSYM OpenSSL.framework.dSYM; do
+            DSYM_PATH="${DERIVED_DATA}/Build/Products/Release-iphoneos/${DSYM_NAME}"
+            cp -R "${DSYM_PATH}" "${PACKAGE_DIR}/"
+          done
+
+          ditto -c -k --sequesterRsrc --keepParent "${PACKAGE_DIR}" "${ZIP_FILE}"
+
+          # A sideloading tool wants the .ipa shape: Payload/<App>.app. It is
+          # unsigned, so it installs only after that tool re-signs it.
+          IPA_DIR="${RUNNER_TEMP}/ipa"
+          mkdir -p "${IPA_DIR}/Payload"
+          cp -R "${APP_PATH}" "${IPA_DIR}/Payload/"
+          ( cd "${IPA_DIR}" && zip -qry "${IPA_FILE}" Payload )
+
+          echo "ZIP_FILE=${ZIP_FILE}" >> "${GITHUB_ENV}"
+          echo "IPA_FILE=${IPA_FILE}" >> "${GITHUB_ENV}"
+          ls -lh "${ZIP_FILE}" "${IPA_FILE}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: crossdesk-ios-arm64-unsigned-${{ env.VERSION }}
+          path: |
+            ${{ github.workspace }}/crossdesk-ios-arm64-unsigned-${{ env.VERSION }}.zip
+            ${{ github.workspace }}/crossdesk-ios-arm64-unsigned-${{ env.VERSION }}.ipa
+          if-no-files-found: error
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          TAG="crossdesk-ios-v${VERSION}"
+          NOTES="$(printf '%s\n' \
+            "This fork's unsigned iOS app for ${VERSION}." \
+            "" \
+            "The arm64 build is **unsigned**. GitHub Actions has no Apple signing" \
+            "identity, so install it by sideloading it with your own certificate" \
+            "(AltStore/SideStore, Sideloadly, TrollStore, ...), or use the archive" \
+            "as the corresponding-source and audit artifact." \
+            "" \
+            "- \`crossdesk-ios-arm64-unsigned-${VERSION}.ipa\` — sideloading shape (\`Payload/CrossDeskMobile.app\`)." \
+            "- \`crossdesk-ios-arm64-unsigned-${VERSION}.zip\` — the app, dSYMs, source metadata and third-party notices." \
+            "" \
+            "Source: this fork's \`${VERSION}\` build.")"
+          # macOS runners ship Bash 3.2, where expanding an empty array under
+          # `set -u` is an unbound-variable error. Build the flag list as words
+          # instead of relying on an array.
+          PRERELEASE_FLAG=""
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          # Re-running for the same version replaces the existing assets.
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+              "${ZIP_FILE}" "${IPA_FILE}" --clobber
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --title "CrossDesk fork iOS ${VERSION}" --notes "${NOTES}" ${PRERELEASE_FLAG}
+          else
+            gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --title "CrossDesk fork iOS ${VERSION}" --notes "${NOTES}" \
+              --target "${{ needs.resolve-version.outputs.ref }}" ${PRERELEASE_FLAG} \
+              "${ZIP_FILE}" "${IPA_FILE}"
+          fi
