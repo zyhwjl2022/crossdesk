@@ -14,6 +14,11 @@ export struct FileTransferEntry {
     size: string,
 }
 
+export struct MiniStatsRow {
+    label: string,
+    value: string,
+}
+
 export struct NetworkStatsRow {
     label: string,
     inbound: string,
@@ -72,6 +77,7 @@ export global StreamStrings {
     in-out property <string> stats-out: "Out";
     in-out property <string> stats-loss-rate: "Loss Rate";
     in-out property <string> stats-pin: "Pin network status";
+    in-out property <string> stats-total: "Total";
     in-out property <string> display-fps-label: "Display FPS";
     in-out property <string> decode-fps-label: "Decode FPS";
     in-out property <string> target-fps-label: "Target FPS";
@@ -473,7 +479,20 @@ export component StreamWindow inherits Window {
     in property <bool> stats-visible: false;
     // The pinned readout keeps showing after the panel is closed.
     in-out property <bool> stats-pinned: false;
-    in property <string> stats-mini-text: "";
+    in property <string> stats-mini-total: "—";
+    in property <string> stats-mini-up: "—";
+    in property <string> stats-mini-down: "—";
+    in property <string> stats-video-loss: "—";
+    // Bottom-right vertical readout: label on the left, value on the right.
+    private property <[MiniStatsRow]> mini-stats-rows: [
+        { label: StreamStrings.stats-total, value: root.stats-mini-total },
+        { label: StreamStrings.stats-in, value: root.stats-mini-up },
+        { label: StreamStrings.stats-out, value: root.stats-mini-down },
+        { label: StreamStrings.stats-loss-rate, value: root.stats-video-loss },
+        { label: StreamStrings.stats-video-latency, value: root.stats-video-latency },
+        { label: "", value: root.stats-connection-mode + "  " + root.stats-resolution },
+        { label: StreamStrings.decode-fps-label, value: root.stats-decode-fps },
+    ];
     in property <[NetworkStatsRow]> stats-rows;
     in property <string> stats-fps: "0";
     in property <string> stats-decode-fps: "—";
@@ -1326,30 +1345,36 @@ export component StreamWindow inherits Window {
                 z: 16; shape: root.remote-cursor-active ? root.remote-cursor-shape : 0;
             }
 
-            // Pinned compact network readout. It draws no TouchArea, so
-            // remote clicks reach the session even under the pointer.
+            // Pinned vertical network readout in the bottom-right corner.
+            // It draws no TouchArea, so remote clicks reach the session.
             if root.stats-pinned: stats-mini := Rectangle {
                 x: parent.width - self.width - 8px;
-                y: 8px;
-                width: stats-mini-probe.preferred-width + 14px;
-                height: stats-mini-probe.preferred-height + 10px;
-                background: #ffffff4d;
+                y: parent.height - self.height - 8px;
+                width: 132px;
+                height: 7 * 14px + 12px;
+                background: #3b404899;   // gray, 60% opacity
                 border-radius: UiRadius.control;
                 z: 9;
-                stats-mini-probe := Text {
-                    visible: false;
-                    text: root.stats-mini-text;
-                    font-size: ImGuiFontStyle.small;
-                    font-weight: 500;
-                }
-                Text {
-                    x: 7px; y: 5px;
-                    width: parent.width - 14px;
-                    height: parent.height - 10px;
-                    text: root.stats-mini-text;
-                    color: #000000;
-                    font-size: ImGuiFontStyle.small;
-                    font-weight: 500;
+                VerticalLayout {
+                    padding-left: 8px; padding-right: 8px;
+                    padding-top: 6px; padding-bottom: 6px;
+                    spacing: 0px;
+                    for row[index] in root.mini-stats-rows: HorizontalLayout {
+                        height: 14px;
+                        Text {
+                            width: 56px; height: parent.height;
+                            text: row.label; color: white;
+                            font-size: ImGuiFontStyle.small;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            width: parent.width - 56px - 6px; height: parent.height;
+                            text: row.value; color: white;
+                            font-size: ImGuiFontStyle.small;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
 

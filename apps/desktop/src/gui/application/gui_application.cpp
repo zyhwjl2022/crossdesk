@@ -2815,7 +2815,6 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     config_center_->SetNetworkStatusPinned(props->stats_pinned_);
     props->last_mini_stats_refresh_ = {};
     view.window->set_stats_pinned(props->stats_pinned_);
-    if (!props->stats_pinned_) view.window->set_stats_mini_text("");
   });
   stream->on_toggle_fullscreen([this, &view] { ToggleStreamFullscreen(view); });
   stream->on_disconnect([this, &view] {
@@ -4609,16 +4608,13 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       (props->last_mini_stats_refresh_ == std::chrono::steady_clock::time_point{} ||
        now - props->last_mini_stats_refresh_ >= 500ms)) {
     props->last_mini_stats_refresh_ = now;
-    const int language = localization_language_index_;
-    std::string mini = localization::total[language] + " ↑" +
-        FormatBitrate(net.total_inbound_stats.bitrate) + "  ↓" +
-        FormatBitrate(net.total_outbound_stats.bitrate);
-    mini += "\n" + localization::loss_rate[language] + " " +
-        FormatLossRate(net.video_inbound_stats.loss_rate) + "  " +
-        localization::video_latency[language] + " " + latency_text;
-    mini += "\n" + connection_mode_text + "  " + resolution_text + "  " +
-        localization::Literal("解码帧率", language) + " " + decode_fps_text;
-    stream->set_stats_mini_text(UiText(mini));
+    const uint32_t uplink = net.total_outbound_stats.bitrate;
+    const uint32_t downlink = net.total_inbound_stats.bitrate;
+    stream->set_stats_mini_up(UiText(FormatBitrate(uplink)));
+    stream->set_stats_mini_down(UiText(FormatBitrate(downlink)));
+    stream->set_stats_mini_total(UiText(FormatBitrate(uplink + downlink)));
+    stream->set_stats_video_loss(
+        UiText(FormatLossRate(net.video_inbound_stats.loss_rate)));
   }
   if (refresh_latency) {
     LOG_DEBUG("Latency stats: remote={} video_ms={} video_samples={} video_endpoint={} "
