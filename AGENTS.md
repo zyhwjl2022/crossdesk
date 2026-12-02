@@ -4,7 +4,7 @@
 
 ## 分支与上游
 
-- 自有改动只提交到本 fork 的分支（当前为 `feat/windows-enhancements`），**不向上游提 PR**，也不推送到上游仓库。
+- 自有改动只提交到本 fork 的分支（当前为 `feat/windows-enhancements`，也是本仓库的默认分支），**不向上游提 PR**，也不推送到上游仓库。
 - 上游 `kunkundi/crossdesk` 作为只读来源：用 `git fetch upstream mcp` 拉取，再 `git merge upstream/mcp` 并入我们的分支。方向永远是「只进不出」。
 - 已配置的远端：
   - `origin` → `zyhwjl2022/crossdesk`（可写）
@@ -14,8 +14,23 @@
 
 - 合并后先跑 `python3 localization/generate.py --check` 确认本地化资源同步，再用 `slint-viewer` 校验改动过的 `.slint` 文件语法。
 - 冲突解决时优先保留上游实现：若上游已实现同一功能，删除我们的版本而不是并行维护两套。
-- 合并结果以 GitHub Actions（`.github/workflows/build.yml`）全平台构建为编译门禁。
+- 编译门禁是 `.github/workflows/fork-release.yml` 的 Windows 构建。
+
+## 只构建 Windows
+
+- 本 fork 的分发渠道只有 Windows：构建、发版、发包都只做 Windows，不要为其它平台消耗 Actions 额度。
+- 上游自带的全平台 workflow（`build.yml`、`build-*`、`release-*`、`check-versions.yml`、`update-version-json.yml` 等）都已在仓库设置里 **disabled**。不要为了让某个改动通过而重新启用它们；需要全平台编译检查时临时 `gh workflow enable build.yml`，用完再 `disable`。
+- 本 fork 自己维护的 workflow 只有两个：
+  - `fork-release.yml`：构建 Windows 安装包与便携包并发布 Release（可手动触发，也被 `fork-sync` 调用）。
+  - `fork-sync.yml`：每日检查上游最新 Release，自动合并 `upstream/mcp`、构建、构建通过后才 fast-forward 主分支。
+
+## 发版与版本号
+
+- 版本号沿用上游（上游 Release 的 tag 去掉 `v`），本 fork 的 Release tag 加前缀：`crossdesk-v<版本>`，避免与上游 194 个 tag 撞名。
+- 附件名固定为 `crossdesk-win-x64-v<版本>.exe` 与 `crossdesk-win-x64-portable-v<版本>.zip`；tag 与文件名的拼装逻辑在 `libs/wire`（`WindowsReleaseTag` / `WindowsReleaseAssetName` / `GitHubReleaseAssetUrl`），由 `wire_test` 锁定契约，改动时必须同步更新测试。
 
 ## 更新检查
 
-- 客户端更新检查统一走 `https://version.crossdesk.cn/version.json`，**不要**改为从本 fork 读取版本清单——否则无法感知上游新版本。
+- 客户端更新检查仍走 `https://version.crossdesk.cn/version.json` 判断「上游有没有新版本」，**不要**改为从本 fork 读取版本清单——否则无法感知上游新版本。
+- 但**下载安装包只允许从本 fork 的 Release**：`https://github.com/zyhwjl2022/crossdesk/releases/download/crossdesk-v<版本>/...`。绝不能下载上游安装包，那会覆盖掉本 fork 的改动。
+- 我们还没为该版本构建时（探测到 404），界面显示「上游未合并！」并禁用下载，而不是给出一个会回退改动的包。
