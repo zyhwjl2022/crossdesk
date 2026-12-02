@@ -28,10 +28,6 @@ struct InteractionState {
   bool keyboard_capturer_is_started_ = false;
   bool keyboard_capturer_uses_window_events_ = false;
   bool focus_on_stream_window_ = false;
-  // Set by a backend that consumes the local fullscreen shortcut inside its
-  // keyboard capture; the UI thread drains it and toggles the controlled
-  // stream window.
-  std::atomic<bool> toggle_stream_fullscreen_request_{false};
   bool audio_capture_ = false;
   int screen_width_ = 1280;
   int screen_height_ = 720;

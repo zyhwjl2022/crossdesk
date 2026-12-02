@@ -17,6 +17,7 @@
 #include <optional>
 #include <utility>
 #include <string>
+#include <vector>
 
 
 namespace crossdesk {
@@ -42,7 +43,9 @@ class ConfigCenter {
   };
 
  public:
-  explicit ConfigCenter(const std::string& config_path = "config.ini");
+  enum class LoadMode { RepairFile, ReadOnly };
+  explicit ConfigCenter(const std::string& config_path = "config.ini",
+                        LoadMode mode = LoadMode::RepairFile);
   ~ConfigCenter();
 
   struct StreamWindowSize {
@@ -67,7 +70,8 @@ class ConfigCenter {
   int SetSelfHosted(bool enable_self_hosted);
 #if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   bool MigrateAutostart();
-  static bool MigrateAutostartWhileRunning(const std::string& config_path);
+  static bool MigrateAutostartFromFile(const std::string& config_path,
+                                       bool client_running);
 #endif
   int SetAutostart(bool enabled);
   int SetDaemon(bool enable_daemon);
@@ -82,6 +86,7 @@ class ConfigCenter {
   int SetTrustedDevicesOnly(bool enabled);
   int SetSaveRemotePreviews(bool enabled);
   int SetPauseVideoWhenMinimized(bool enabled);
+  int SetSwapMacosCtrlCmd(bool enabled);
   int SetNetworkStatusPinned(bool pinned);
   int SetInputSensitivity(const std::string& device, int mouse_percent, int wheel_percent);
   int SetStreamWindowSize(const std::string& device, StreamWindowSize size);
@@ -104,6 +109,12 @@ class ConfigCenter {
   TURN_MODE GetTurnMode() const;
   int GetDirectStartBitrateBps() const;
   int GetRelayStartBitrateBps() const;
+  struct StartingBitrateCorrection {
+    std::string key;
+    std::string entered;
+    int fallback_bps;
+  };
+  std::vector<StartingBitrateCorrection> TakeInvalidStartingBitrates();
   bool IsReceiverPaddingProbingDisabled() const;
   bool IsForceRelay() const;
   bool IsEnableSrtp() const;
@@ -121,6 +132,7 @@ class ConfigCenter {
   bool IsTrustedDevicesOnly() const;
   bool IsSaveRemotePreviews() const;
   bool IsPauseVideoWhenMinimized() const;
+  bool IsSwapMacosCtrlCmd() const { return swap_macos_ctrl_cmd_.load(); }
   bool IsNetworkStatusPinned() const;
   int GetMouseSensitivityPercent() const { return mouse_sensitivity_percent_.load(); }
   int GetWheelSensitivityPercent(const std::string& device) const;
@@ -129,7 +141,7 @@ class ConfigCenter {
   std::string GetLastPresentedRelease() const;
   std::string GetFileTransferSavePath() const;
 
-  int Load();
+  int Load(LoadMode mode = LoadMode::RepairFile);
   int Save();
   // Only connection/admission preferences cross into the SYSTEM host profile.
   std::string ExportSharedHostConfig() const;
@@ -173,6 +185,7 @@ class ConfigCenter {
   std::atomic<bool> trusted_devices_only_{false};
   std::atomic<bool> save_remote_previews_{true};
   std::atomic<bool> pause_video_when_minimized_{true};
+  std::atomic<bool> swap_macos_ctrl_cmd_{false};
   std::atomic<bool> network_status_pinned_{false};
   std::atomic<int> mouse_sensitivity_percent_{100};
   int legacy_wheel_sensitivity_percent_ = 100;

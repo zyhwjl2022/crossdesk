@@ -114,32 +114,18 @@ int PlatformKeyboardCapturer::Unhook() {
   capture_window_ = nullptr;
   local_keys_down_.fill(false);
   captured_keys_.fill({});
-  // A request queued just as capture stopped must not fire in a later session.
-  toggle_fullscreen_request_.store(false);
-  toggle_fullscreen_key_swallowed_ = false;
-  ResetChordModifiers();
+  fullscreen_shortcut_.Reset();
   return 0;
 }
 
-void PlatformKeyboardCapturer::ResetChordModifiers() {
-  control_held_ = 0;
-  left_alt_down_ = false;
-  right_alt_down_ = false;
-}
-
 void PlatformKeyboardCapturer::SnapshotLocalKeys() {
-  // Capture may start with a modifier already held; take the physical state
-  // once, then follow the hook stream.
-  ResetChordModifiers();
-  if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) control_held_ = 1;
-  left_alt_down_ = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0;
-  right_alt_down_ = (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
   // Keep local release ownership even if focus changed during installation
   // or recovery. Focus may return before the UI stops capture; forgetting a
   // held local modifier here would swallow its release and leave Windows stuck.
   local_keys_down_.fill(false);
   for (int code = VK_BACK; code < 0xFF; ++code)
     local_keys_down_[code] = (GetAsyncKeyState(code) & 0x8000) != 0;
+  fullscreen_shortcut_.Reset(local_keys_down_[VK_LCONTROL] && local_keys_down_[VK_RMENU]);
   if (GetForegroundWindow() == capture_window_) ForwardLocalModifiers();
 }
 
@@ -354,15 +340,17 @@ bool PlatformKeyboardCapturer::HandleKeyboardInput(
     // This event goes to Windows, even if focus changed before the UI thread
     // has noticed. End the old remote chord before focus can return.
     local_keys_down_[key_code] = is_down;
+    if (!fullscreen_shortcut_.InProgress() || (key_code == 'F' && !is_down))
+      fullscreen_shortcut_.Reset(local_keys_down_[VK_LCONTROL] && local_keys_down_[VK_RMENU]);
     ReleaseCapturedKeys();
     return false;
   }
-  TrackChordModifiers(key_code, is_down);
   if (is_down) ForwardLocalModifiers();
-  // Ctrl+Alt+F toggles fullscreen on this machine. Capture owns the keyboard
-  // while the stream has focus, so this hook is the only observer that can see
-  // the chord; claim both edges instead of forwarding a broken half of it.
-  if (HandleToggleFullscreenChord(key_code, is_down)) return true;
+  const auto held = [this](int vk) { return captured_keys_[vk].key_code != 0; };
+  const bool repeat = is_down && (held(key_code) || local_keys_down_[key_code]);
+  if (fullscreen_shortcut_.Handle(key_code, is_down, repeat, keyboard.time, held,
+                                  [this] { return RequestLocalFullscreen(user_ptr_); }))
+    return true;
   // Only swallow the release of a press owned exclusively by this hook.
   // A press missed during installation or renewal may have reached Windows.
   const bool release_local = !is_down &&
@@ -370,50 +358,6 @@ bool PlatformKeyboardCapturer::HandleKeyboardInput(
   if (!is_down) local_keys_down_[key_code] = false;
   ForwardKey(key_code, is_down, keyboard.scanCode, extended);
   return !release_local;
-}
-
-bool PlatformKeyboardCapturer::HandleToggleFullscreenChord(int key_code,
-                                                          bool is_down) {
-  if (key_code != 'F') return false;
-  if (!is_down) {
-    // A release without a claimed press reached Windows on its own; let it
-    // through so the physical key state cannot stick.
-    const bool swallowed = toggle_fullscreen_key_swallowed_;
-    toggle_fullscreen_key_swallowed_ = false;
-    return swallowed;
-  }
-  // AltGr is reported as Ctrl+Alt on many layouts. Requiring the left Alt
-  // leaves text composition (AltGr+F) alone.
-  if (control_held_ == 0 || !left_alt_down_ || right_alt_down_) return false;
-  // Auto-repeat keeps arriving while the chord is held: swallow it without
-  // queueing another toggle.
-  if (!toggle_fullscreen_key_swallowed_) {
-    toggle_fullscreen_key_swallowed_ = true;
-    toggle_fullscreen_request_.store(true);
-    LOG_INFO("Local fullscreen chord claimed: Ctrl+Alt+F");
-  }
-  return true;
-}
-
-void PlatformKeyboardCapturer::TrackChordModifiers(int key_code, bool is_down) {
-  switch (key_code) {
-    case VK_LCONTROL:
-    case VK_RCONTROL:
-      if (is_down) {
-        ++control_held_;
-      } else if (control_held_ > 0) {
-        --control_held_;
-      }
-      break;
-    case VK_LMENU:
-      left_alt_down_ = is_down;
-      break;
-    case VK_RMENU:
-      right_alt_down_ = is_down;
-      break;
-    default:
-      break;
-  }
 }
 
 // Apply remote keyboard commands to the local machine.

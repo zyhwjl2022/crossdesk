@@ -12,6 +12,7 @@
 
 namespace crossdesk {
 
+class ConfigCenter;
 class GuiApplication;
 
 // Stable application-facing facade. The Slint application and feature
@@ -19,6 +20,7 @@ class GuiApplication;
 class Render {
 public:
   Render();
+  explicit Render(std::unique_ptr<ConfigCenter> config);
   ~Render();
 
   Render(const Render &) = delete;
