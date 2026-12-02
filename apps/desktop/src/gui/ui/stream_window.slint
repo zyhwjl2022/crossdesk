@@ -738,6 +738,14 @@ export component StreamWindow inherits Window {
     callback move-control-drag(length, length);
     callback end-control-drag;
     pure callback is-local-control-area(length, length) -> bool;
+    // Ctrl+Alt+F also works when the native keyboard capture is not running
+    // (for example while the pointer control is released): Slint sees the key
+    // then. The hook claims it first whenever capture is active.
+    private property <bool> local-fullscreen-key-down: false;
+    pure function is-fullscreen-chord(text: string, control: bool, alt: bool) -> bool {
+        if !control || !alt { return false; }
+        return text == "f" || text == "F" || text == "\u{6}";
+    }
     callback place-control-pointer(length, length) -> bool;
     // Fold the expanded bar back into its capsule five seconds after the last
     // interaction. Hovering the toolbar (or one of its menus and panels), a
@@ -1242,12 +1250,19 @@ export component StreamWindow inherits Window {
                 focus-lost => { root.keyboard-focus-changed(false); }
                 key-pressed(event) => {
                     if !root.modal-visible && !root.control-menu-open {
-                        root.key-input(event.text, true, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+                        if root.is-fullscreen-chord(event.text, event.modifiers.control, event.modifiers.alt) {
+                            root.local-fullscreen-key-down = true;
+                            root.toggle-fullscreen();
+                        } else {
+                            root.key-input(event.text, true, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+                        }
                     }
                     accept
                 }
                 key-released(event) => {
-                    if root.modal-visible {
+                    if root.local-fullscreen-key-down && (event.text == "f" || event.text == "F" || event.text == "\u{6}") {
+                        root.local-fullscreen-key-down = false;
+                    } else if root.modal-visible {
                         // Dismiss on release so the same key cannot reach the peer.
                         if event.text == Key.Escape || event.text == Key.Return {
                             if root.privacy-unlock-visible { root.dismiss-privacy-unlock(); } else { root.dismiss-remote-update(); }

@@ -2526,11 +2526,27 @@ void GuiApplication::ApplyPendingConnect() {
 
 void GuiApplication::HandleToggleFullscreenRequest() {
   // Windows reports the chord from the keyboard capture hook, which owns the
-  // keys while the stream has focus. Only the controlled session reacts.
+  // keys while the stream has focus.
   if (!toggle_stream_fullscreen_request_.exchange(false)) return;
-  if (controlled_remote_id_.empty()) return;
-  if (auto* view = FindStreamView(controlled_remote_id_))
+  if (auto* view = FindStreamView(controlled_remote_id_)) {
+    LOG_INFO("Local fullscreen toggle for {}", controlled_remote_id_);
     ToggleStreamFullscreen(*view);
+    return;
+  }
+#if defined(_WIN32)
+  // Capture can outlive the controlled-session id for a tick; fall back to the
+  // window that actually owns the foreground.
+  const HWND foreground = GetForegroundWindow();
+  for (auto& [id, view] : ui_->streams) {
+    auto& window = view.window->window();
+    if (window.is_visible() && window.win32_hwnd() == foreground) {
+      LOG_INFO("Local fullscreen toggle for focused window {}", id);
+      ToggleStreamFullscreen(view);
+      return;
+    }
+  }
+#endif
+  LOG_INFO("Fullscreen chord ignored: no stream window owns it");
 }
 
 void GuiApplication::BindStreamCallbacks(StreamView& view) {

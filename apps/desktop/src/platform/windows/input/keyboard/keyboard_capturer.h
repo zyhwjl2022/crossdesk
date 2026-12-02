@@ -53,6 +53,8 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
                            HWND foreground_window);
   // Claims the local Ctrl+Alt+F chord (both edges) while the stream has focus.
   bool HandleToggleFullscreenChord(int key_code, bool is_down);
+  void TrackChordModifiers(int key_code, bool is_down);
+  void ResetChordModifiers();
 
   OnKeyAction on_key_action_ = nullptr;
   void* user_ptr_ = nullptr;
@@ -63,6 +65,11 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   // Owned by the capture thread: the 'F' press was claimed by the chord, so
   // its release must be claimed too even if a modifier is already up.
   bool toggle_fullscreen_key_swallowed_ = false;
+  // Modifier state tracked from the hook stream. GetAsyncKeyState cannot be
+  // trusted here because capture swallows the modifier edges themselves.
+  int control_held_ = 0;
+  bool left_alt_down_ = false;
+  bool right_alt_down_ = false;
   std::atomic<ULONGLONG> last_hook_pump_tick_{0};
   HHOOK keyboard_hook_ = nullptr;
   WindowsRawKeyboardGuard raw_keyboard_guard_;
