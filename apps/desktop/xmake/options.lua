@@ -10,6 +10,12 @@ function setup_options_and_dependencies(enable_dependencies)
         set_description("Set CROSSDESK_VERSION for build")
     option_end()
 
+    option("CROSSDESK_WINDOWS_UPDATE_REPO")
+        set_default("zyhwjl2022/crossdesk")
+        set_showmenu(true)
+        set_description("GitHub owner/repo that publishes the Windows version manifest")
+    option_end()
+
     option("USE_CUDA")
         set_default(false)
         set_showmenu(true)
