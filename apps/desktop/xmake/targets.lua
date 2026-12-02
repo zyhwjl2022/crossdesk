@@ -349,9 +349,6 @@ function setup_targets()
         set_default(false)
         add_packages("cpp-httplib", "nlohmann_json")
         add_deps("rd_log", "crossdesk_wire", "updater_core")
-        -- The test compiles version_checker.cpp directly, so it needs the same
-        -- Windows update repository define as the object target.
-        add_defines("CROSSDESK_WINDOWS_UPDATE_REPO=\"zyhwjl2022/crossdesk\"")
         add_includedirs("apps/desktop/src/version_checker")
         add_files("apps/desktop/tests/version_checker_test.cpp",
             "apps/desktop/src/version_checker/version_checker.cpp",
@@ -666,10 +663,6 @@ function setup_targets()
         if is_config("CROSSDESK_PORTABLE", true) then
             add_defines("CROSSDESK_PORTABLE=1")
         end
-        -- Windows reads its update manifest from this repository.
-        local windows_update_repo = get_config("CROSSDESK_WINDOWS_UPDATE_REPO") or
-            os.getenv("CROSSDESK_WINDOWS_UPDATE_REPO") or "zyhwjl2022/crossdesk"
-        add_defines("CROSSDESK_WINDOWS_UPDATE_REPO=\"" .. windows_update_repo .. "\"")
         add_files("apps/desktop/src/version_checker/*.cpp")
         add_includedirs("apps/desktop/src/version_checker", {public = true})
         if is_os("macosx") then
