@@ -607,18 +607,23 @@ jobs:
   publish-version-manifest:
     name: Publish Windows version manifest
     needs: [prepare-version, build-windows-x64]
-    # Windows clients read version.json from the default branch. Only that
-    # branch publishes, and the commit carries [skip ci] so it cannot
+    # Windows clients read version.json through HEAD, so the manifest that
+    # matters is the one on the default branch. Each branch push refreshes its
+    # own copy, which keeps this job verifiable before a merge without touching
+    # the default branch from feature work. Tags are skipped: the release job
+    # owns the version there. The commit carries [skip ci] so it cannot
     # retrigger this workflow.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/mcp'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')
     runs-on: ubuntu-24.04
     concurrency:
-      group: publish-version-manifest
+      group: publish-version-manifest-${{ github.ref_name }}
       cancel-in-progress: false
+    env:
+      MANIFEST_BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: mcp
+          ref: ${{ github.ref_name }}
 
       - name: Write version.json
         env:
@@ -661,7 +666,7 @@ jobs:
             exit 0
           fi
           git commit -m "chore: publish version manifest [skip ci]"
-          git push origin HEAD:mcp
+          git push origin HEAD:"${MANIFEST_BRANCH}"
 
   sign-android:
     name: Sign Android release
