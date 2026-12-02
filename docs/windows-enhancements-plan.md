@@ -315,9 +315,9 @@ CreateDeviceShortcut(target_id, display_name, error) ->
 
 ### 5.3 设计（A）
 
-- 在 `stream_window.slint` 的 `video` 容器内新增一个 `Rectangle`：`x: parent.width - self.width - 8px; y: 8px`，白底低 alpha（如 `#FFFFFF` + 0.25–0.35 不透明度），黑色小字，2–3 行紧凑排版，行高约 14–16px。
-- 内容分两行或四行：`↑/↓ 总量 · 丢包` / `延时 · 模式` / `分辨率 · 解码`。
-- **不要**使用 `NetworkStatsRow` 结构体（会波及 `slint_stream_render_test.cpp`、`slint_ui_smoke_test.cpp`）；用独立 `mini-*` 字符串属性。
+- 在 `stream_window.slint` 的 `video` 容器内新增一个 `Rectangle`：`x: parent.width - self.width - 8px; y: parent.height - self.height - 8px`，灰底 60% 不透明度（`#3b404899`）、白色小字，共 7 行纵向排列，行高 14px，固定宽 132px。
+- 行内容：总计 / 上行 / 下行 / 丢包率 / 视频延时 / 连接模式 + 分辨率 / 解码帧率；左列标签、右列数值。
+- **不要**使用 `NetworkStatsRow` 结构体（会波及 `slint_stream_render_test.cpp`、`slint_ui_smoke_test.cpp`）；用独立 `MiniStatsRow` 与 `stats-mini-*` 属性。
 - 完整面板内新增「常驻」开关：复用 `common.slint:449` 的 `MiniToggleSwitch`（29×16）或 `:569` 的 `ToggleSwitch`；相应调整 `stats-content-height`（`stream_window.slint:551-555`）。
 - C++ 侧：`RemoteSession` 增加 `stats_pinned_`（参照 `remote_session.h:154` 的同类按钮状态），`BindStreamCallbacks` 增加 `on_toggle_stats_pin`（参照 `:2736-2738`），`SyncStreamWindow` 内以 **500ms 节流**写 mini 属性（数据本身 1 Hz，避免 16ms 全量重绘）。
 
@@ -437,8 +437,8 @@ CreateDeviceShortcut(target_id, display_name, error) ->
 | 里程碑 | 提交 | 状态 |
 |--------|------|------|
 | ② 控制栏 5 秒自动收回 | `9902f8d7` | 已实现 |
-| ① Ctrl+Alt+F 全屏 | `8bda1711` | 已实现 |
-| ④ 常驻简化网络状态 | `f851e931`、`0cbcf827` | 已实现 |
+| ① Ctrl+Alt+F 全屏 | `8bda1711`、`9a702fb4` | 已实现；修饰键改为在钩子事件流中跟踪，并补 Slint 回退与日志 |
+| ④ 常驻简化网络状态 | `f851e931`、`0cbcf827`、`af9e4377` | 已实现（浮层改为右下角纵向 7 行、灰底白字 60%） |
 | ③ 桌面连接快捷方式 | `d281aa36`、`fc23ec5a`、`e9a1f407`、`7ec88780`、`f6b852b7` | 已实现 |
 | 文档与本地化 | 同上 | 已更新（`USER_GUIDE.md`、`gui-architecture.md`、12 语言） |
 
