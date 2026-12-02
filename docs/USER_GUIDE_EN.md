@@ -133,6 +133,12 @@ Each connection opens its own control window. The first connection uses the defa
 | Fullscreen | Toggle the current session window with `Globe+F` on macOS or `Ctrl+Alt+F` on Windows, including in view-only mode. During Windows remote control, Ctrl and Alt are forwarded normally and F is handled locally. |
 | Disconnect | End the current remote session |
 
+The expanded control bar folds back five seconds after the last interaction; hovering it, opening one of its menus, dragging it, or switching fullscreen holds it open.
+
+The **Keep on screen** switch in the network panel keeps a vertical readout in the bottom-right corner of the video area (white text on a gray background at about 60% opacity): total, uplink, downlink, video loss, video latency, connection mode with resolution, and decode FPS. The readout takes no input, so remote clicks pass through, and the switch is remembered for later connections.
+
+Choose **Create shortcut** in the **⋯** menu of a recent connection to write a desktop shortcut for that device (9-digit device IDs only). Double-clicking it connects directly: the app starts first when it is not running, and wakes the running window otherwise. The shortcut never stores the password, so a password prompt still appears when none was remembered.
+
 When a controller connects, the host shows **Controlled** and the number of connected devices to the left of the **☰** menu in the upper-right corner of the main window. Select **Controlled** to open a dropdown listing the controllers. From there you can send a file or disconnect a session. Click outside the dropdown or press Esc to close it.
 
 Desktop clients synchronize text clipboard contents. Configure the receiving directory under **Settings → General → File Save Path**. Closing the main window hides it and keeps the app running; use the system tray or menu-bar exit command to quit completely.
