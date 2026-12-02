@@ -194,53 +194,6 @@ jobs:
         run: |
           & "${{ github.workspace }}\apps\desktop\scripts\windows\pkg_x64.ps1" $env:CROSSDESK_VERSION_ARG
 
-      - name: Build Portable CrossDesk
-        run: |
-          xmake f --CROSSDESK_VERSION=${{ env.CROSSDESK_VERSION_ARG }} --USE_CUDA=true --CROSSDESK_PORTABLE=true -y
-          xmake b -vy crossdesk
-
-      - name: Package Portable
-        shell: pwsh
-        run: |
-          $buildDir = "${{ github.workspace }}\build\windows\x64\release"
-          $portableDir = "${{ github.workspace }}\portable"
-          New-Item -ItemType Directory -Force -Path $portableDir
-
-          $portableFiles = @(
-            @("crossdesk.exe", "CrossDesk.exe"),
-            @("crossdesk_service.exe", "crossdesk_service.exe"),
-            @("crossdesk_session_helper.exe", "crossdesk_session_helper.exe"),
-            @("crossdesk_privacy_cursor_helper.exe", "crossdesk_privacy_cursor_helper.exe"),
-            @("crossdesk_privacy_window.dll", "crossdesk_privacy_window.dll"),
-            @("slint_cpp.dll", "slint_cpp.dll")
-          )
-
-          foreach ($file in $portableFiles) {
-            $source = Join-Path $buildDir $file[0]
-            $destination = Join-Path $portableDir $file[1]
-            if (!(Test-Path $source)) {
-              throw "Missing portable package file: $source"
-            }
-            Copy-Item $source $destination -Force
-          }
-
-          Copy-Item (Join-Path $buildDir "*.dll") $portableDir -Force
-
-          $driverDir = Join-Path $buildDir "usbmmidd_v2"
-          if (!(Test-Path (Join-Path $driverDir "deviceinstaller64.exe"))) {
-            throw "Missing bundled usbmmidd_v2 driver package: $driverDir"
-          }
-          Copy-Item $driverDir (Join-Path $portableDir "usbmmidd_v2") -Recurse -Force
-
-          foreach ($file in $portableFiles) {
-            $packagedFile = Join-Path $portableDir $file[1]
-            if (!(Test-Path $packagedFile)) {
-              throw "Portable package is missing: $packagedFile"
-            }
-          }
-
-          Compress-Archive -Path "$portableDir\*" -DestinationPath "${{ github.workspace }}\crossdesk-win-x64-portable-v$env:VERSION.zip"
-
       - name: Collect release files
         shell: pwsh
         run: |
@@ -248,9 +201,6 @@ jobs:
           $installer = "${{ github.workspace }}\apps\desktop\scripts\windows\crossdesk-win-x64-v$env:VERSION.exe"
           if (!(Test-Path $installer)) { throw "Missing installer: $installer" }
           Copy-Item $installer "release\crossdesk-win-x64-v$env:VERSION.exe" -Force
-          $portable = "${{ github.workspace }}\crossdesk-win-x64-portable-v$env:VERSION.zip"
-          if (!(Test-Path $portable)) { throw "Missing portable package: $portable" }
-          Copy-Item $portable "release\crossdesk-win-x64-portable-v$env:VERSION.zip" -Force
           Get-ChildItem release | Format-Table Name, Length
 
       - name: Upload build artifacts
@@ -267,11 +217,11 @@ jobs:
         run: |
           $tag = "crossdesk-v$env:VERSION"
           $notes = @"
-          This fork's Windows packages for upstream release v$env:VERSION.
+          This fork's Windows installer for upstream release v$env:VERSION.
 
           The Windows client reports upstream version $env:VERSION and downloads from this
-          release, so the packages include this fork's changes rather than the upstream
-          installer. When a newer upstream release is detected but this release does not
+          release, so the installer includes this fork's changes rather than the upstream
+          package. When a newer upstream release is detected but this release does not
           exist yet, the client reports that the upstream release has not been merged.
 
           Unsigned build: Windows SmartScreen may warn on first run.

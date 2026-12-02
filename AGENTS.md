@@ -21,13 +21,13 @@
 - 本 fork 的分发渠道只有 Windows：构建、发版、发包都只做 Windows，不要为其它平台消耗 Actions 额度。
 - 上游自带的全平台 workflow（`build.yml`、`build-*`、`release-*`、`check-versions.yml`、`update-version-json.yml` 等）都已在仓库设置里 **disabled**。不要为了让某个改动通过而重新启用它们；需要全平台编译检查时临时 `gh workflow enable build.yml`，用完再 `disable`。
 - 本 fork 自己维护的 workflow 只有两个：
-  - `fork-release.yml`：构建 Windows 安装包与便携包并发布 Release（可手动触发，也被 `fork-sync` 调用）。
+  - `fork-release.yml`：构建 Windows 安装包并发布 Release（可手动触发，也被 `fork-sync` 调用）。
   - `fork-sync.yml`：每日检查上游最新 Release，自动合并 `upstream/mcp`、构建、构建通过后才 fast-forward 主分支。
 
 ## 发版与版本号
 
 - 版本号沿用上游（上游 Release 的 tag 去掉 `v`），本 fork 的 Release tag 加前缀：`crossdesk-v<版本>`，避免与上游 194 个 tag 撞名。
-- 附件名固定为 `crossdesk-win-x64-v<版本>.exe` 与 `crossdesk-win-x64-portable-v<版本>.zip`；tag 与文件名的拼装逻辑在 `libs/wire`（`WindowsReleaseTag` / `WindowsReleaseAssetName` / `GitHubReleaseAssetUrl`），由 `wire_test` 锁定契约，改动时必须同步更新测试。
+- 只发布安装包，附件名固定为 `crossdesk-win-x64-v<版本>.exe`；**不再构建便携包**（用不上，白耗 Actions 时间）。tag 与文件名的拼装逻辑在 `libs/wire`（`WindowsReleaseTag` / `WindowsReleaseAssetName` / `GitHubReleaseAssetUrl`），由 `wire_test` 锁定契约，改动时必须同步更新测试。
 
 ## 更新检查
 
