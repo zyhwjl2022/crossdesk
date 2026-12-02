@@ -5,12 +5,17 @@ on:
     branches:
       - "**"
       - "!ci/linux-build-image"
+      # fork-sync pushes a throwaway merge branch; fork-release.yml builds it.
+      - "!sync/**"
     tags:
       - "*"
       - "!ios-v*"
       - "!android-v*"
       - "!cli-v*"
       - "!mcp-v*"
+      # This fork's own release tags carry a crossdesk- prefix; they are
+      # published by fork-release.yml and must not start an upstream build.
+      - "!crossdesk-v*"
   workflow_dispatch:
     inputs:
       desktop_version:

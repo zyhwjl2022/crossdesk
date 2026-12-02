@@ -14,7 +14,11 @@ on:
   workflow_dispatch:
     inputs:
       upstream_version:
-        description: "Upstream version to build, e.g. 1.7.8-1-20261201. Leave blank to use the latest from the upstream manifest."
+        description: "Upstream version to build, e.g. 1.7.8-1-20261201. Leave blank to use the latest upstream release."
+        required: false
+        type: string
+      ref:
+        description: "Branch to build from. Leave blank to use the branch this workflow runs on."
         required: false
         type: string
       prerelease:
@@ -22,6 +26,26 @@ on:
         required: false
         type: boolean
         default: false
+  # Called by fork-sync.yml after merging an upstream release.
+  workflow_call:
+    inputs:
+      upstream_version:
+        description: "Upstream version to build."
+        required: true
+        type: string
+      ref:
+        description: "Branch to build from."
+        required: true
+        type: string
+      prerelease:
+        description: "Mark the release as a pre-release."
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: "The upstream version that was published."
+        value: ${{ jobs.resolve-version.outputs.version }}
 
 permissions:
   contents: write
@@ -35,7 +59,22 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      ref: ${{ steps.ref.outputs.ref }}
     steps:
+      - name: Resolve the branch to build
+        id: ref
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          # A manual dispatch may leave this empty; a caller always sets it.
+          if [[ -n "${REQUESTED}" ]]; then
+            echo "ref=${REQUESTED}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Resolve version
         id: version
         shell: bash
@@ -46,10 +85,12 @@ jobs:
           if [[ -n "${REQUESTED}" ]]; then
             VERSION="${REQUESTED#v}"
           else
+            # GitHub publishes the newest non-draft release; the upstream
+            # version endpoint is slower and sometimes truncates its body.
             VERSION="$(curl --fail --silent --show-error --retry 3 --max-time 30 \
-              -H 'Cache-Control: no-cache' \
-              https://version.crossdesk.cn/version.json \
-              | python3 -c 'import json,sys; print(json.load(sys.stdin)["latest_version"])')"
+              -H 'Accept: application/vnd.github+json' \
+              https://api.github.com/repos/kunkundi/crossdesk/releases/latest \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"
           fi
           # The client derives this from CROSSDESK_VERSION, so the shape must
           # stay a plain numeric release version.
@@ -82,7 +123,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.ref_name }}
+          # A reusable workflow inherits the caller's ref, which may be the
+          # default branch; always build the branch the caller asked for.
+          ref: ${{ needs.resolve-version.outputs.ref }}
 
       - name: Initialize submodules
         run: git submodule update --init --recursive
@@ -241,5 +284,5 @@ jobs:
             gh release upload $tag --repo "${{ github.repository }}" release/* --clobber
             gh release edit $tag --repo "${{ github.repository }}" --title "CrossDesk fork $env:VERSION" --notes $notes @flags
           } else {
-            gh release create $tag --repo "${{ github.repository }}" --title "CrossDesk fork $env:VERSION" --notes $notes --target "${{ github.ref_name }}" @flags release/*
+            gh release create $tag --repo "${{ github.repository }}" --title "CrossDesk fork $env:VERSION" --notes $notes --target "${{ needs.resolve-version.outputs.ref }}" @flags release/*
           }
