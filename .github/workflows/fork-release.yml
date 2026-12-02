@@ -79,6 +79,7 @@ jobs:
         id: version
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REQUESTED: ${{ inputs.upstream_version }}
         run: |
           set -euo pipefail
@@ -87,10 +88,9 @@ jobs:
           else
             # GitHub publishes the newest non-draft release; the upstream
             # version endpoint is slower and sometimes truncates its body.
-            VERSION="$(curl --fail --silent --show-error --retry 3 --max-time 30 \
-              -H 'Accept: application/vnd.github+json' \
-              https://api.github.com/repos/kunkundi/crossdesk/releases/latest \
-              | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"
+            # The token matters: the anonymous quota is shared per runner IP.
+            VERSION="$(gh api repos/kunkundi/crossdesk/releases/latest --jq '.tag_name')"
+            VERSION="${VERSION#v}"
           fi
           # The client derives this from CROSSDESK_VERSION, so the shape must
           # stay a plain numeric release version.
