@@ -4334,7 +4334,8 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (view.endpoint_window_number > 1) title += " #" + std::to_string(view.endpoint_window_number);
   stream->set_session_title(UiText(title));
 #if _WIN32
-  ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd());
+  ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd(),
+                                 view.session->remote_id_);
   ConfigureWindowsWindowIcons(stream->window().win32_hwnd());
 #elif defined(__APPLE__)
   if (view.chrome_attempts > 0) {

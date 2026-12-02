@@ -451,6 +451,27 @@ CreateDeviceShortcut(target_id, display_name, error) ->
 
 尚未完成（需在 Windows 真机上人工验收）：见附录 B 的 20 条手测；自动化测试未覆盖版本在此环境无法执行。
 
+## 附录 C：Windows 更新改为 GitHub 版本清单
+
+### 方案
+
+Windows 客户端不再访问 `version.crossdesk.cn`，改为读取仓库默认分支（`mcp`）根目录的 `version.json`：
+
+1. 构建成功后，工作流 `publish-version-manifest` 用 `prepare-version` 的版本号重写 `version.json` 并提交到 `mcp`（提交信息带 `[skip ci]`，避免再次触发工作流）；
+2. 客户端先请求 `https://api.github.com/repos/zyhwjl2022/crossdesk/contents/version.json`（`Accept: application/vnd.github.raw`），失败再退到 `https://raw.githubusercontent.com/zyhwjl2022/crossdesk/HEAD/version.json`；
+3. 解析沿用 `ParseVersionInfo`（`version` / `patch` / `releaseName` / `releaseNotes` / `releaseDate`），`downloadUrl` 指向本次 Actions 运行页；
+4. 比较与提示逻辑不变（`IsNewerVersionWithMetadata` + patch），macOS/Linux/HarmonyOS 仍走原 `version.crossdesk.cn` 通道。
+
+### 维护方式
+
+- 日常发布：无需手工改 `version.json`，合并到 `mcp` 的构建会自动更新它。
+- 手工置顶版本：直接编辑 `mcp` 的 `version.json`（例如把 `patch` 调大以强制提示升级）。
+- 注意：`version.json` 是**唯一**的 Windows 版本来源，改错会让所有 Windows 客户端提示升级或不提示。
+
+### 待确认
+
+- `api.github.com` 有匿名速率限制（每 IP 每小时 60 次）。客户端每 6 小时检查一次，正常使用不会触及；若同一出口 IP 上大量客户端同时检查，可能返回 403，此时客户端按"检查失败"退避重试（5/30/60 分钟）。
+
 ## 附录 B：Windows 真机验收清单（手测）
 
 构建：`xmake f -c -p windows -a x64 -m release --CROSSDESK_VERSION=<版本> --USE_CUDA=false -y && xmake b -vy crossdesk`

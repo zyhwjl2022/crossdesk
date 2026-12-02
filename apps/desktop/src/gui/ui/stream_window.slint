@@ -490,7 +490,7 @@ export component StreamWindow inherits Window {
         { label: StreamStrings.stats-out, value: root.stats-mini-down },
         { label: StreamStrings.stats-loss-rate, value: root.stats-video-loss },
         { label: StreamStrings.stats-video-latency, value: root.stats-video-latency },
-        { label: "", value: root.stats-connection-mode + "  " + root.stats-resolution },
+        { label: root.stats-connection-mode, value: root.stats-resolution },
         { label: StreamStrings.decode-fps-label, value: root.stats-decode-fps },
     ];
     in property <[NetworkStatsRow]> stats-rows;
@@ -1346,29 +1346,48 @@ export component StreamWindow inherits Window {
             }
 
             // Pinned vertical network readout in the bottom-right corner.
-            // It draws no TouchArea, so remote clicks reach the session.
+            // The width follows the widest label and value, so no empty column
+            // is reserved. It draws no TouchArea: remote clicks pass through.
             if root.stats-pinned: stats-mini := Rectangle {
                 x: parent.width - self.width - 8px;
                 y: parent.height - self.height - 8px;
-                width: 132px;
-                height: 7 * 14px + 12px;
+                width: mini-label-probe.preferred-width
+                    + mini-value-probe.preferred-width + 4px + 12px;
+                height: 7 * 13px + 10px;
                 background: #3b404899;   // gray, 60% opacity
                 border-radius: UiRadius.control;
                 z: 9;
+                mini-label-probe := Text {
+                    visible: false;
+                    text: StreamStrings.stats-total + "\n" + StreamStrings.stats-in + "\n"
+                        + StreamStrings.stats-out + "\n" + StreamStrings.stats-loss-rate + "\n"
+                        + StreamStrings.stats-video-latency + "\n" + StreamStrings.decode-fps-label
+                        + "\n" + root.stats-connection-mode;
+                    font-size: ImGuiFontStyle.small;
+                }
+                mini-value-probe := Text {
+                    visible: false;
+                    text: root.stats-mini-total + "\n" + root.stats-mini-up + "\n"
+                        + root.stats-mini-down + "\n" + root.stats-video-loss + "\n"
+                        + root.stats-video-latency + "\n" + root.stats-resolution + "\n"
+                        + root.stats-decode-fps;
+                    font-size: ImGuiFontStyle.small;
+                }
                 VerticalLayout {
-                    padding-left: 8px; padding-right: 8px;
-                    padding-top: 6px; padding-bottom: 6px;
+                    padding-left: 6px; padding-right: 6px;
+                    padding-top: 5px; padding-bottom: 5px;
                     spacing: 0px;
                     for row[index] in root.mini-stats-rows: HorizontalLayout {
-                        height: 14px;
+                        height: 13px;
+                        spacing: 4px;
                         Text {
-                            width: 56px; height: parent.height;
+                            width: mini-label-probe.preferred-width; height: parent.height;
                             text: row.label; color: white;
                             font-size: ImGuiFontStyle.small;
                             vertical-alignment: center;
                         }
                         Text {
-                            width: parent.width - 56px - 6px; height: parent.height;
+                            width: mini-value-probe.preferred-width; height: parent.height;
                             text: row.value; color: white;
                             font-size: ImGuiFontStyle.small;
                             horizontal-alignment: right;

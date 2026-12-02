@@ -34,6 +34,52 @@ void LogHttpError(const httplib::Result& result) {
 #endif
 }
 
+#if defined(_WIN32)
+// The Windows update channel lives in the repository: the build workflow
+// rewrites version.json on the default branch, and the client reads it through
+// the GitHub API (raw.githubusercontent.com is often unreachable on networks
+// where api.github.com still resolves).
+constexpr char kGitVersionApiBase[] = "https://api.github.com";
+constexpr char kGitVersionContents[] =
+    "/repos/zyhwjl2022/crossdesk/contents/version.json";
+constexpr char kGitVersionRawBase[] = "https://raw.githubusercontent.com";
+constexpr char kGitVersionRawPath[] =
+    "/zyhwjl2022/crossdesk/HEAD/version.json";
+constexpr char kGitReleasePage[] =
+    "https://github.com/zyhwjl2022/crossdesk/releases";
+
+void ConfigureGitClient(httplib::Client& cli) {
+  cli.set_connection_timeout(5);
+  cli.set_read_timeout(5);
+  cli.set_write_timeout(5);
+  cli.set_max_timeout(15000);
+  cli.set_follow_location(true);
+}
+
+std::optional<std::string> FetchGitVersionManifest() {
+  {
+    httplib::Client cli(kGitVersionApiBase);
+    ConfigureGitClient(cli);
+    const httplib::Headers headers = {
+        {"Accept", "application/vnd.github.raw"},
+        {"User-Agent", "CrossDesk"}};
+    const auto res = cli.Get(kGitVersionContents, headers);
+    if (res && res->status == 200) return res->body;
+    LOG_WARN("GitHub version manifest request failed: {}",
+             res ? std::to_string(res->status) : "no response");
+  }
+  {
+    httplib::Client cli(kGitVersionRawBase);
+    ConfigureGitClient(cli);
+    const auto res = cli.Get(kGitVersionRawPath);
+    if (res && res->status == 200) return res->body;
+    LOG_WARN("Raw version manifest request failed: {}",
+             res ? std::to_string(res->status) : "no response");
+  }
+  return std::nullopt;
+}
+#endif
+
 #if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
 bool PathExists(const std::string& path) {
   if (path.empty()) {
@@ -107,6 +153,29 @@ void ConfigureLinuxCaCerts(httplib::Client* cli) {
 }  // namespace
 
 std::optional<VersionInfo> CheckUpdate() {
+#if defined(_WIN32)
+  const auto manifest_body = FetchGitVersionManifest();
+  if (!manifest_body) return std::nullopt;
+  try {
+    const auto manifest = nlohmann::json::parse(*manifest_body);
+    auto info = ParseVersionInfo(manifest);
+    if (!info) {
+      LOG_WARN("GitHub version manifest does not contain a valid version");
+      return std::nullopt;
+    }
+    info->download_url =
+        manifest.value("downloadUrl", std::string(kGitReleasePage));
+    if (info->download_url.empty()) info->download_url = kGitReleasePage;
+    LOG_INFO(
+        "Fetched GitHub version manifest: version={}, patch={}, "
+        "releaseDate={}",
+        info->version, info->patch, info->release_date);
+    return info;
+  } catch (const std::exception& error) {
+    LOG_WARN("Failed to parse GitHub version manifest: {}", error.what());
+    return std::nullopt;
+  }
+#endif
   httplib::Client cli("https://version.crossdesk.cn");
 
   cli.set_connection_timeout(5);

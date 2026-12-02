@@ -604,6 +604,63 @@ jobs:
           name: crossdesk-win-x64-portable-${{ env.VERSION_NUM }}
           path: ${{ github.workspace }}/crossdesk-win-x64-portable-${{ env.VERSION_NUM }}.zip
 
+  publish-version-manifest:
+    name: Publish Windows version manifest
+    needs: [prepare-version, build-windows-x64]
+    # Windows clients read version.json from the default branch. Only that
+    # branch publishes, and the commit carries [skip ci] so it cannot
+    # retrigger this workflow.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/mcp'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: publish-version-manifest
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: mcp
+
+      - name: Write version.json
+        env:
+          VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - "$VERSION_NUM" "$RUN_URL" <<'PY'
+          import json, re, sys
+          raw = sys.argv[1].lstrip("v")
+          run_url = sys.argv[2]
+          match = re.match(r"^(\d+(?:\.\d+){1,3})(?:-(\d+))?(?:-(\d{8}))?$", raw)
+          if not match:
+              raise SystemExit(f"unexpected version: {raw}")
+          version = match.group(1)
+          patch = int(match.group(2) or 0)
+          date = match.group(3) or ""
+          iso_date = f"{date[0:4]}-{date[4:6]}-{date[6:8]}" if date else ""
+          name = version if patch == 0 else f"{version}-{patch}"
+          manifest = {
+              "version": version,
+              "patch": patch,
+              "releaseName": f"CrossDesk {name}",
+              "releaseNotes": "",
+              "releaseDate": iso_date,
+              "downloadUrl": run_url,
+          }
+          with open("version.json", "w", encoding="utf-8") as handle:
+              handle.write(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+          PY
+
+      - name: Commit manifest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.json
+          if git diff --cached --quiet; then
+            echo "Version manifest unchanged"
+            exit 0
+          fi
+          git commit -m "chore: publish version manifest [skip ci]"
+          git push origin HEAD:mcp
+
   sign-android:
     name: Sign Android release
     needs: build-android
