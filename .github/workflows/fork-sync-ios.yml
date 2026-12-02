@@ -1,0 +1,226 @@
+name: Sync upstream release for iOS
+
+# Keeps this fork's iOS branch level with upstream: once a day, look for a new
+# upstream release, merge upstream/mcp into our branch, build the unsigned iOS
+# packages and publish them as crossdesk-ios-v<version>.
+#
+# This is the iOS twin of fork-sync.yml. The two run independently against
+# their own branch, because a merge that conflicts on one branch must not block
+# the other. Their work branches are also named differently, so the two cannot
+# collide on the same ref.
+#
+# A merge that conflicts outside submodules stops and opens an issue instead of
+# guessing, so a human resolves it. Submodule gitlink conflicts are mechanical
+# (upstream moved MiniRTC), so they are resolved automatically.
+
+on:
+  schedule:
+    # 03:23 UTC daily. GitHub queues scheduled runs during busy periods, so the
+    # exact minute is not guaranteed; the job is idempotent either way. The
+    # offset keeps it clear of the Windows sync at 02:17.
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even when this release is already published."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: fork-sync-ios
+  cancel-in-progress: false
+
+env:
+  # The branch this fork maintains for iOS. It is not the repository default
+  # (mcp), which still tracks the upstream baseline.
+  FORK_BRANCH: feat/ios-enhancements
+
+jobs:
+  check:
+    name: Check for a new upstream release
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.upstream.outputs.version }}
+      needed: ${{ steps.decide.outputs.needed }}
+      branch: ${{ steps.decide.outputs.branch }}
+    steps:
+      - name: Checkout our branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.FORK_BRANCH }}
+          fetch-depth: 0
+
+      - name: Resolve the upstream release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The newest published release is authoritative. Tag sorting is not:
+          # upstream uses v1.7.8, v1.7.8-1 and v1.7.8-20261201 shapes, keeps a
+          # stale "latest" tag, and has a stray vv1.1.0 tag.
+          # Use the token: the anonymous quota is shared per runner IP and
+          # has answered 403 on this repository.
+          tag="$(gh api repos/kunkundi/crossdesk/releases/latest --jq '.tag_name')"
+          version="${tag#v}"
+          if [[ ! "${version}" =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+)?(-[0-9]{8})?$ ]]; then
+            echo "::error::unexpected upstream release tag: ${tag}"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Upstream release: ${tag}"
+
+      - name: Decide whether to build
+        id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.upstream.outputs.version }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          echo "branch=${FORK_BRANCH}" >> "$GITHUB_OUTPUT"
+          if [[ "${FORCE}" == "true" ]]; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "Forced rebuild of ${VERSION}"
+            exit 0
+          fi
+          # Our iOS release tag records what we already shipped for this
+          # version. It is deliberately platform-specific: the Windows sync
+          # publishes crossdesk-v<version>, so an iOS-only failure is retried
+          # here instead of being masked by an existing Windows release.
+          if gh release view "crossdesk-ios-v${VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "crossdesk-ios-v${VERSION} is already published; nothing to do"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "crossdesk-ios-v${VERSION} is missing; a build is needed"
+          fi
+
+  merge:
+    name: Merge upstream
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      branch: ${{ steps.merge.outputs.branch }}
+    steps:
+      - name: Checkout our branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.check.outputs.branch }}
+          fetch-depth: 0
+          submodules: false
+
+      - name: Fetch upstream
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/kunkundi/crossdesk.git
+          git fetch --no-tags upstream mcp
+
+      - name: Merge upstream into a work branch
+        id: merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          BRANCH="sync/upstream-ios-v${VERSION}"
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${BRANCH}"
+
+          if git merge --no-edit upstream/mcp; then
+            echo "Merged cleanly"
+            exit 0
+          fi
+
+          # Classify every conflict. Submodule gitlinks follow upstream; any
+          # content conflict needs a human, so stop before guessing.
+          conflicts="$(git diff --name-only --diff-filter=U)"
+          unsafe=0
+          for file in ${conflicts}; do
+            if git ls-tree upstream/mcp -- "${file}" | grep -q "^160000"; then
+              sha="$(git ls-tree upstream/mcp -- "${file}" | awk '{print $3}')"
+              git update-index --cacheinfo 160000,"${sha}","${file}"
+              echo "Resolved submodule ${file} -> ${sha:0:8}"
+            else
+              echo "Content conflict: ${file}"
+              unsafe=1
+            fi
+          done
+
+          if [[ "${unsafe}" -ne 0 ]]; then
+            git merge --abort
+            {
+              echo "## Upstream merge needs a human (iOS)"
+              echo
+              echo "Merging upstream release \`${VERSION}\` into \`${FORK_BRANCH}\` conflicts outside submodules:"
+              echo
+              for file in ${conflicts}; do
+                if ! git ls-tree upstream/mcp -- "${file}" | grep -q "^160000"; then
+                  echo "- \`${file}\`"
+                fi
+              done
+              echo
+              echo "Resolve the conflict, then re-run the **Sync upstream release for iOS** workflow."
+            } > "$RUNNER_TEMP/issue.md"
+            gh issue create --repo "${GITHUB_REPOSITORY}" \
+              --title "Upstream ${VERSION} merge conflict (iOS)" \
+              --body-file "$RUNNER_TEMP/issue.md" || true
+            echo "::error::Content conflict while merging upstream ${VERSION} into ${FORK_BRANCH}"
+            exit 1
+          fi
+
+          git commit --no-edit
+          echo "Merged with submodule-only conflicts"
+
+      - name: Push the work branch
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          git push --force origin "sync/upstream-ios-v${VERSION}"
+
+  build:
+    name: Build and publish iOS
+    needs: [check, merge]
+    if: needs.check.outputs.needed == 'true'
+    uses: ./.github/workflows/fork-ios.yml
+    with:
+      upstream_version: ${{ needs.check.outputs.version }}
+      ref: ${{ needs.merge.outputs.branch }}
+    secrets: inherit
+
+  promote:
+    name: Promote to our branch
+    needs: [check, merge, build]
+    if: needs.check.outputs.needed == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout our branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.check.outputs.branch }}
+          fetch-depth: 0
+
+      - name: Fast-forward our branch to the merged work branch
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          BRANCH: ${{ needs.check.outputs.branch }}
+        run: |
+          set -euo pipefail
+          git fetch origin "sync/upstream-ios-v${VERSION}"
+          git checkout "${BRANCH}"
+          # The build already validated this commit; only a fast-forward keeps
+          # the promise that what we shipped is what our branch contains.
+          git merge --ff-only "origin/sync/upstream-ios-v${VERSION}"
+          git push origin "${BRANCH}"
+          git push origin --delete "sync/upstream-ios-v${VERSION}" || true

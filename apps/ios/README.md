@@ -263,6 +263,37 @@ No Apple signing secrets are needed. Sign the app yourself before installing
 it on a device. Push any referenced MiniRTC commit before the parent repository
 so the runner can check out all corresponding sources.
 
+## This fork's iOS builds
+
+This repository is a fork, so it publishes its own iOS packages instead of
+waiting for the App Store listing. Two fork-owned workflows do that:
+
+- [`Publish fork iOS release`](../../.github/workflows/fork-ios.yml) builds the
+  unsigned arm64 app and publishes it to a GitHub release tagged
+  `crossdesk-ios-v<version>`.
+- [`Sync upstream release for iOS`](../../.github/workflows/fork-sync-ios.yml)
+  runs daily, merges the newest upstream release into `feat/ios-enhancements`,
+  builds, and only fast-forwards the branch once the build succeeded. A merge
+  conflict outside submodules stops the run and opens an issue.
+
+Each release carries two files:
+
+| File | Contents |
+| --- | --- |
+| `crossdesk-ios-arm64-unsigned-<version>.ipa` | `Payload/CrossDeskMobile.app`, the shape a sideloading tool expects. |
+| `crossdesk-ios-arm64-unsigned-<version>.zip` | The app, its dSYMs, `SourceMetadata.json` and the third-party notices. |
+
+Both are **unsigned**: GitHub-hosted runners hold no Apple signing identity, so
+the packages cannot be installed as they are. Install the `.ipa` with a
+sideloading tool that re-signs it with your own certificate (AltStore/SideStore,
+Sideloadly, TrollStore, ...), or sign the `.app` yourself with the build steps
+above. The embedded `OpenSSL.framework` is re-signed along with the app.
+
+The bundle's `MARKETING_VERSION` is the numeric part of the release version
+(`1.7.8`), while the tag and file names keep the full upstream version
+(`1.7.8-1-20261201`), because two upstream releases can share the same numeric
+prefix.
+
 ## iPad and adaptive layout
 
 iPad supports portrait, upside-down portrait, landscape and resizable multitasking
