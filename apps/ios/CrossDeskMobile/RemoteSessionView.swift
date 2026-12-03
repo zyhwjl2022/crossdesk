@@ -73,8 +73,10 @@ struct RemoteSessionView: View {
     @State private var videoBottom: CGFloat?
     @State private var privacyControlFrames: [CGRect] = []
     @State private var showingFileImporter = false
-    @State private var disconnectConfirmationVisible = false
     @State private var cursorPosition: CGPoint?
+    /// Simplified always-on network readout, pinned to the screen corner
+    /// (unlike Windows, which pins it inside the video).
+    @State private var networkBadgeVisible = false
     @State private var statusMenuVisible = false
     private static let orbDiameter: CGFloat = 54
     @State private var statusOrbDockedLeading = false
@@ -132,7 +134,7 @@ struct RemoteSessionView: View {
                         mouseInput: mouseInput,
                         keyboardGeometry: keyboardInputVisible ? keyboardGeometry : nil,
                         hardwareInputEnabled: session.isConnected && session.pixelBuffer != nil && scenePhase == .active
-                            && !gameActive && !statusMenuVisible && !disconnectConfirmationVisible
+                            && !gameActive && !statusMenuVisible
                             && !showingFileImporter && !shortcutManagerVisible && !session.privacyScreen.unlockNotice
                             && session.remoteUpdateMessage == nil,
                         captureKeyboard: !keyboardInputVisible || keyboardMode != .system,
@@ -235,12 +237,24 @@ struct RemoteSessionView: View {
             floatingStatusControls(mouseLayout: mouseLayout)
                 .zIndex(30)
 
+            if networkBadgeVisible, session.isConnected, session.pixelBuffer != nil,
+               !gameActive, !keyboardInputVisible {
+                RemoteNetworkBadge(snapshot: session.networkSnapshot,
+                                   frameSize: session.frameSize)
+                    .padding(.trailing, 10)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: .bottomTrailing)
+                    // Read-only readout: never intercept remote input. Drawn
+                    // under the floating menu (zIndex 30) so it can appear the
+                    // moment it is switched on without covering the menu.
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                    .zIndex(25)
+            }
+
             if session.isConnected && session.privacyScreen.unlockNotice {
                 privacyUnlockOverlay.zIndex(60)
-            }
-            if disconnectConfirmationVisible {
-                disconnectConfirmationOverlay
-                    .zIndex(50)
             }
         }
         .onPreferenceChange(PrivacyControlFrames.self) { privacyControlFrames = $0 }
@@ -381,76 +395,6 @@ struct RemoteSessionView: View {
         .accessibilityAddTraits(.isModal)
     }
 
-    private var disconnectConfirmationOverlay: some View {
-        GeometryReader { proxy in
-            ZStack {
-                Color.black.opacity(0.28)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            disconnectConfirmationVisible = false
-                        }
-                    }
-
-                VStack(spacing: 0) {
-                    VStack(spacing: 4) {
-                        Text(NSLocalizedString("断开远程连接？", comment: ""))
-                            .font(.headline)
-                            .foregroundStyle(Color.black.opacity(0.9))
-
-                        Text(NSLocalizedString("断开后将返回首页", comment: ""))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.black.opacity(0.55))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-
-                    Divider()
-
-                    Button {
-                        disconnectConfirmationVisible = false
-                        session.disconnect()
-                    } label: {
-                        Text(NSLocalizedString("断开连接", comment: ""))
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Color.red)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 45)
-                    }
-
-                    Divider()
-
-                    Button {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            disconnectConfirmationVisible = false
-                        }
-                    } label: {
-                        Text(NSLocalizedString("取消", comment: ""))
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Color.blue)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 45)
-                    }
-                }
-                .background(
-                    Color.white,
-                    in: RoundedRectangle(cornerRadius: 16,
-                                         style: .continuous)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 16,
-                                            style: .continuous))
-                .shadow(color: .black.opacity(0.2), radius: 18, y: 7)
-                .frame(width: min(250, max(220, proxy.size.width - 32)))
-                .position(x: proxy.size.width / 2,
-                          y: proxy.size.height / 2)
-                .transition(.scale(scale: 0.96).combined(with: .opacity))
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-        }
-        .ignoresSafeArea()
-    }
-
     private func floatingStatusControls(mouseLayout: VirtualMouseLayout?) -> some View {
         // Keep the orb and expanded menu inside the safe area so their initial
         // positions and drag bounds clear the Dynamic Island in either orientation.
@@ -468,7 +412,7 @@ struct RemoteSessionView: View {
                                  ? 380 : min(340, max(280, containerSize.width - 160)))
 
             ZStack(alignment: .topLeading) {
-                if gameActive && !statusMenuVisible && !disconnectConfirmationVisible && !showingFileImporter
+                if gameActive && !statusMenuVisible && !showingFileImporter
                     && session.remoteUpdateMessage == nil && scenePhase == .active && session.pixelBuffer != nil {
                     GamePadView(bridge: session.bridge, mouse: mouseInput,
                                 supportsRelativeMouse: session.supportsRelativeMouse)
@@ -511,6 +455,7 @@ struct RemoteSessionView: View {
                                 virtualMouseVisible.toggle()
                                 statusMenuVisible = false
                             },
+                            networkBadgeVisible: $networkBadgeVisible,
                             releaseMouse: mouseInput.releaseAll,
                             showKeyboard: {
                                 statusMenuVisible = false
@@ -527,12 +472,11 @@ struct RemoteSessionView: View {
                                 }
                             },
                             disconnect: {
+                                // Tapping disconnect ends the session at once.
                                 mouseInput.releaseAll()
                                 statusMenuVisible = false
                                 keyboardInputVisible = false
-                                withAnimation(.easeOut(duration: 0.18)) {
-                                    disconnectConfirmationVisible = true
-                                }
+                                session.disconnect()
                             }
                         )
                         .transition(.scale(scale: 0.94, anchor: .topTrailing)
@@ -542,12 +486,15 @@ struct RemoteSessionView: View {
                 .frame(width: containerSize.width, height: containerSize.height)
                 .allowsHitTesting(statusMenuVisible)
 
-                CrossDeskStatusOrb(isExpanded: statusMenuVisible)
+                CrossDeskStatusOrb(
+                    isExpanded: statusMenuVisible,
+                    isIdle: statusOrbIdle,
+                    retract: statusOrbIdle ? (statusOrbDockedLeading ? -radius : radius) : 0
+                )
                     .frame(width: Self.orbDiameter, height: Self.orbDiameter)
-                    .opacity(statusOrbIdle ? 0.5 : 1)
-                    .offset(x: statusOrbIdle ? (statusOrbDockedLeading ? -radius : radius) : 0)
-                    .animation(.easeOut(duration: 0.16), value: statusOrbIdle)
-                    // Only the artwork retracts. Keep the touch target still as it wakes.
+                    // Only the artwork retracts at idle. The touch target is a
+                    // fixed 54pt square, so the button stays tappable exactly
+                    // where it rests instead of following the artwork offscreen.
                     .contentShape(Rectangle())
                     .onHover { statusOrbHovered = $0 }
                     .gesture(orbGesture(from: restingOrbCenter, in: containerSize))
@@ -1199,6 +1146,10 @@ private struct RemoteComputerKeyboardRow: View {
 
 private struct CrossDeskStatusOrb: View {
     let isExpanded: Bool
+    let isIdle: Bool
+    /// Horizontal distance the artwork tucks away by while idle. The caller
+    /// keeps the 54pt touch target in place, so only the face moves.
+    let retract: CGFloat
 
     private static let appIcon: UIImage? = {
         let primaryIcon = (Bundle.main.infoDictionary?["CFBundleIcons"]
@@ -1233,6 +1184,9 @@ private struct CrossDeskStatusOrb: View {
                 .stroke(Color.white.opacity(isExpanded ? 0.95 : 0.65),
                         lineWidth: isExpanded ? 2 : 1)
         }
+        .opacity(isIdle ? 0.5 : 1)
+        .offset(x: retract)
+        .animation(.easeOut(duration: 0.16), value: isIdle)
         .compositingGroup()
         .accessibilityLabel(isExpanded ? NSLocalizedString("收起远程控制菜单", comment: "") : NSLocalizedString("展开远程控制菜单", comment: ""))
     }
@@ -1312,6 +1266,7 @@ private struct FloatingSessionMenu: View {
     let gameActive: Bool
     let toggleGame: () -> Void
     let virtualMouseVisible: Bool
+    @Binding var networkBadgeVisible: Bool
     let toggleMouse: () -> Void
     let releaseMouse: () -> Void
     private enum Page { case controls, videoSettings, networkStats }
@@ -1335,6 +1290,7 @@ private struct FloatingSessionMenu: View {
          toggleGame: @escaping () -> Void,
          virtualMouseVisible: Bool,
          toggleMouse: @escaping () -> Void,
+         networkBadgeVisible: Binding<Bool>,
          releaseMouse: @escaping () -> Void,
          showKeyboard: @escaping () -> Void,
          chooseFile: @escaping () -> Void,
@@ -1345,6 +1301,7 @@ private struct FloatingSessionMenu: View {
         self.gameActive = gameActive
         self.toggleGame = toggleGame
         self.virtualMouseVisible = virtualMouseVisible
+        _networkBadgeVisible = networkBadgeVisible
         self.toggleMouse = toggleMouse
         self.releaseMouse = releaseMouse
         self.showKeyboard = showKeyboard
@@ -1517,6 +1474,13 @@ private struct FloatingSessionMenu: View {
                     FloatingControlButton(title: NSLocalizedString("网络状态", comment: ""), symbol: "chart.bar.xaxis") {
                         endpointsExpanded = false
                         page = .networkStats
+                    }
+                    FloatingControlButton(
+                        title: networkBadgeVisible ? NSLocalizedString("隐藏网络状态", comment: "") : NSLocalizedString("显示网络状态", comment: ""),
+                        symbol: "gauge.with.dots.needle.bottom.50percent",
+                        selected: networkBadgeVisible
+                    ) {
+                        networkBadgeVisible.toggle()
                     }
                     if session.remotePlatform == .windows {
                         FloatingControlButton(title: "Ctrl+Alt+Del",
@@ -1737,6 +1701,69 @@ private struct FloatingNetworkStatistics: View {
         .padding(.horizontal, 4)
         .padding(.vertical, 5)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Simplified always-on network readout, mirroring the Windows pinned panel:
+/// total/up/down bitrate, video loss, latency, resolution, decode FPS and the
+/// connection mode. iOS pins it to the screen's bottom-right corner.
+private struct RemoteNetworkBadge: View {
+    let snapshot: RemoteNetworkSnapshot
+    let frameSize: CGSize
+
+    private var rows: [(String, String)] {
+        let total = snapshot.report?.total
+        return [
+            (NSLocalizedString("总计", comment: ""), totalBitrate),
+            // Receive/send are this device's own directions and match the full
+            // network panel. (Windows' pinned overlay labels these "In"/"Out"
+            // but feeds them uplink/downlink, i.e. swapped; do not copy that.)
+            (NSLocalizedString("接收", comment: ""),
+             RemoteNetworkSnapshot.bitrate(total?.inboundBitrate)),
+            (NSLocalizedString("发送", comment: ""),
+             RemoteNetworkSnapshot.bitrate(total?.outboundBitrate)),
+            (NSLocalizedString("丢包率", comment: ""),
+             RemoteNetworkSnapshot.lossRate(snapshot.report?.video.lossRate)),
+            (NSLocalizedString("画面延时", comment: ""),
+             RemoteNetworkSnapshot.latency(snapshot.videoLatencyMilliseconds)),
+            (NSLocalizedString("分辨率", comment: ""), resolution),
+            (NSLocalizedString("解码帧率", comment: ""), "\(snapshot.framesPerSecond) FPS"),
+            (NSLocalizedString("连接方式", comment: ""), snapshot.connectionMode),
+        ]
+    }
+
+    /// Combined traffic, summed in 64 bits so a saturated link cannot wrap.
+    private var totalBitrate: String {
+        guard let total = snapshot.report?.total else { return "—" }
+        let sum = UInt64(total.outboundBitrate) + UInt64(total.inboundBitrate)
+        return sum > UInt64(UInt32.max)
+            ? String(format: "%.1f Mbps", Double(sum) / 1_000_000)
+            : RemoteNetworkSnapshot.bitrate(UInt32(sum))
+    }
+
+    private var resolution: String {
+        guard frameSize.width > 0, frameSize.height > 0 else { return "—" }
+        return "\(Int(frameSize.width))×\(Int(frameSize.height))"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 6) {
+                    Text(row.0)
+                    Spacer(minLength: 8)
+                    Text(row.1)
+                }
+            }
+        }
+        .font(.caption2.monospacedDigit())
+        .foregroundStyle(.white)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 6)
+        .background(Color(white: 0.23).opacity(0.6),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(rows.map { "\($0.0) \($0.1)" }.joined(separator: ", "))
     }
 }
 

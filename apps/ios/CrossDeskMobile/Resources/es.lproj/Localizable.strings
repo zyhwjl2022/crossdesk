@@ -406,3 +406,6 @@
 "轻点选中，双指缩放，再点编辑" = "Toca para seleccionar, pellizca para cambiar el tamaño y vuelve a tocar para editar";
 "调整大小" = "Cambiar tamaño";
 "原生触控" = "Toque nativo";
+"总计" = "Total";
+"显示网络状态" = "Mostrar estado de la red";
+"隐藏网络状态" = "Ocultar estado de la red";

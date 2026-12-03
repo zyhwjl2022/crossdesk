@@ -122,14 +122,38 @@ struct RemoteTouchInputView: UIViewRepresentable {
 
 /// Keep the initial finger spacing until a pinch is recognized, including short pinches.
 private final class FingerPinchGestureRecognizer: UIGestureRecognizer {
-    private let spanTolerance: CGFloat = 4
+    /// Spacing change that starts a pinch. A two-finger slide drifts by a few
+    /// points, so the threshold alone cannot separate the two gestures.
+    private let spanTolerance: CGFloat = 6
     private var fingers: [UITouch] = []
     private var referenceSpan: CGFloat = 0
+    private var referenceCenter: CGPoint = .zero
 
     private var span: CGFloat {
         let first = fingers[0].location(in: view)
         let second = fingers[1].location(in: view)
         return max(spanTolerance, hypot(second.x - first.x, second.y - first.y))
+    }
+
+    /// Midpoint of the two fingers, used to pan the picture while pinching.
+    var centroid: CGPoint {
+        guard fingers.count == 2 else { return .zero }
+        let first = fingers[0].location(in: view)
+        let second = fingers[1].location(in: view)
+        return CGPoint(x: (first.x + second.x) / 2, y: (first.y + second.y) / 2)
+    }
+
+    /// True while the pair is clearly spreading or closing rather than sliding,
+    /// including the moment before this recognizer formally begins. The scroll
+    /// path consults it so a pinch never also scrolls, no matter which
+    /// recognizer UIKit calls first for a given touch event.
+    var isPinching: Bool {
+        guard fingers.count == 2 else { return false }
+        if state == .began || state == .changed { return true }
+        let spanChange = abs(span - referenceSpan)
+        let travel = hypot(centroid.x - referenceCenter.x,
+                           centroid.y - referenceCenter.y)
+        return spanChange >= spanTolerance && spanChange > travel
     }
 
     func takeScaleFactor() -> CGFloat {
@@ -143,7 +167,10 @@ private final class FingerPinchGestureRecognizer: UIGestureRecognizer {
         for touch in touches {
             if fingers.count < 2 {
                 fingers.append(touch)
-                if fingers.count == 2 { referenceSpan = span }
+                if fingers.count == 2 {
+                    referenceSpan = span
+                    referenceCenter = centroid
+                }
             } else {
                 ignore(touch, for: event)
             }
@@ -153,7 +180,11 @@ private final class FingerPinchGestureRecognizer: UIGestureRecognizer {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard fingers.count == 2 else { return }
         if state == .possible {
-            if abs(span - referenceSpan) >= spanTolerance { state = .began }
+            // Recognize a pinch only when the spacing changes clearly more than
+            // the pair travels. Sliding both fingers together changes the
+            // spacing too, and that drift used to start this recognizer, which
+            // diverted the slide away from scrolling.
+            if isPinching { state = .began }
         } else if state == .began || state == .changed {
             state = .changed
         }
@@ -341,8 +372,15 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { handleTouches(touches, event: event, phase: 0) }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { handleTouches(touches, event: event, phase: 1) }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { handleTouches(touches, event: event, phase: 2) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { handleTouches(touches, event: event, phase: 3) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        handleTouches(touches, event: event, phase: 2)
+        // All fingers are up, so the next two-finger gesture picks its own owner.
+        if touches.contains(where: { $0.type == .direct }) { twoFingerOwner = .undecided }
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        handleTouches(touches, event: event, phase: 3)
+        if touches.contains(where: { $0.type == .direct }) { twoFingerOwner = .undecided }
+    }
 
     private var gestureRevisions: [ObjectIdentifier: UInt64] = [:]
     var videoSize = CGSize.zero {
@@ -386,7 +424,17 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     private var edgePanned = false
     private var needsViewportRestore = true
     private var pinchActive = false
-    private var viewportPanActive = false
+    /// The direct-touch pinch recognizer, consulted by the scroll path so the
+    /// two gestures cannot both act on one touch event.
+    private weak var fingerPinch: FingerPinchGestureRecognizer?
+    /// Last pinch focus, used to pan the picture with the finger pair.
+    private var pinchCentroid: CGPoint?
+    /// Which gesture claimed the current two-finger interaction. Two fingers
+    /// cannot both slide and pinch, so the first one to act keeps the gesture
+    /// until both fingers lift; otherwise a momentary spacing drift mid-slide
+    /// would hand the gesture to the pinch and stop the scroll halfway.
+    private enum TwoFingerOwner { case undecided, scroll, pinch }
+    private var twoFingerOwner: TwoFingerOwner = .undecided
     private let relativePointerSpeed: CGFloat = 1.35
     private let maximumViewportScale: CGFloat = 10
     private let minimumVisibleHeightFraction: CGFloat = 0.2
@@ -432,6 +480,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         pinch.delegate = self
         addGestureRecognizer(pinch)
+        fingerPinch = pinch
         rightTap.require(toFail: pinch)
 
         // Trackpads deliver their pinch through UIKit's indirect gesture path.
@@ -652,16 +701,37 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handlePinch(_ recognizer: UIGestureRecognizer) {
-        guard mouseInput?.hasVirtualButton != true else { pinchActive = false; return }
+        guard mouseInput?.hasVirtualButton != true else { pinchActive = false; pinchCentroid = nil; return }
         let tip = virtualTipOnSurface
         let focus = recognizer.location(in: self)
         switch recognizer.state {
         case .began:
             // The full touch surface accepts pinches, including letterboxing.
+            // If a two-finger slide already claimed this interaction, the pinch
+            // stays out of it so the scroll is not interrupted mid-way.
+            guard twoFingerOwner != .scroll else { return }
             pinchActive = bounds.contains(focus) && renderRect() != nil
+            // Only claim the interaction when the pinch can actually act on it;
+            // otherwise a pinch over letterboxing would block scrolling.
+            if pinchActive { twoFingerOwner = .pinch }
+            pinchCentroid = focus
             fallthrough
         case .changed:
             guard pinchActive else { return }
+            // Moving the finger pair while pinching pans the picture, so
+            // panning stays available now that a two-finger slide scrolls.
+            if let previous = pinchCentroid, viewportScale > 1.001 {
+                let panX = focus.x - previous.x
+                let panY = focus.y - previous.y
+                if panX != 0 || panY != 0 {
+                    viewportOffset = constrainedViewportOffset(
+                        CGSize(width: viewportOffset.width + panX,
+                               height: viewportOffset.height + panY),
+                        scale: viewportScale
+                    )
+                }
+            }
+            pinchCentroid = focus
             let factor: CGFloat
             if let pinch = recognizer as? FingerPinchGestureRecognizer {
                 factor = pinch.takeScaleFactor()
@@ -681,7 +751,10 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
                 publishViewport(keepingTip: tip)
                 return
             }
-            guard abs(newScale - oldScale) > 0.0001 else { return }
+            guard abs(newScale - oldScale) > 0.0001 else {
+                publishViewport(keepingTip: tip)
+                return
+            }
 
             let center = CGPoint(x: bounds.midX + (virtualMousePan?.width ?? 0),
                                  y: bounds.midY + (virtualMousePan?.height ?? 0))
@@ -698,6 +771,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
             publishViewport(keepingTip: tip)
         case .ended, .cancelled, .failed:
             pinchActive = false
+            pinchCentroid = nil
             if viewportScale <= 1.001 {
                 viewportScale = 1
                 viewportOffset = .zero
@@ -709,40 +783,26 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    /// A two-finger slide scrolls the remote. Pinching is the gesture that
+    /// zooms and pans, so a slide keeps scrolling even while zoomed in.
     @objc private func handleWheel(_ recognizer: UIPanGestureRecognizer) {
-        guard mouseInput?.hasVirtualButton != true else { viewportPanActive = false; return }
-        if viewportScale > 1.001 || pinchActive {
-            let tip = virtualTipOnSurface
-            switch recognizer.state {
-            case .began:
-                viewportPanActive = pinchActive || renderRect()?.contains(
-                    recognizer.location(in: self)
-                ) == true
-                recognizer.setTranslation(.zero, in: self)
-            case .changed:
-                if !viewportPanActive {
-                    viewportPanActive = pinchActive || renderRect()?.contains(
-                        recognizer.location(in: self)
-                    ) == true
-                }
-                guard viewportPanActive else { return }
-                let translation = recognizer.translation(in: self)
-                recognizer.setTranslation(.zero, in: self)
-                let proposedOffset = CGSize(
-                    width: viewportOffset.width + translation.x,
-                    height: viewportOffset.height + translation.y
-                )
-                viewportOffset = constrainedViewportOffset(proposedOffset,
-                                                           scale: viewportScale)
-                publishViewport(keepingTip: tip)
-            default:
-                viewportPanActive = false
-            }
+        guard mouseInput?.hasVirtualButton != true else { return }
+        // Measure before anything resets the translation.
+        let translation = recognizer.translation(in: self)
+        let travelled = hypot(translation.x, translation.y)
+        // A pinch owns the two-finger gesture: it zooms and pans, so it must not
+        // also scroll. Check the recognizer directly because its `.began` may
+        // not have been delivered yet when this pan first receives the event.
+        if pinchActive || twoFingerOwner == .pinch || fingerPinch?.isPinching == true {
+            recognizer.setTranslation(.zero, in: self)
             return
         }
-
+        // A two-finger slide that has actually moved claims the interaction, so
+        // a later spacing drift cannot turn it into a pinch halfway through.
+        if twoFingerOwner == .undecided, travelled >= 6 {
+            twoFingerOwner = .scroll
+        }
         guard let point = pointerPoint(for: recognizer.location(in: self)) else { return }
-        let translation = recognizer.translation(in: self)
         let deltaX = Int(-translation.x / 12)
         let deltaY = Int(-translation.y / 12)
         if deltaX != 0 || deltaY != 0 {
