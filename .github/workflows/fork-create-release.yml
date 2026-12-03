@@ -85,11 +85,25 @@ jobs:
             PRERELEASE_FLAG="--prerelease"
           fi
 
+          # Only the newest version may carry the "Latest" badge. Rebuilding an
+          # older version must not demote the current one, so decide explicitly
+          # rather than letting gh infer it from creation order.
+          LATEST_FLAG=""
+          newest="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '[.[] | select(.tag_name | startswith("crossdesk-v")) | .tag_name] | .[]' \
+            2>/dev/null | sed 's/^crossdesk-v//' | sort -V | tail -1 || true)"
+          # An empty list means this is the first release; then it is the newest.
+          if [[ -z "${newest}" \
+                || "$(printf '%s\n%s\n' "${VERSION}" "${newest}" | sort -V | tail -1)" == "${VERSION}" ]]; then
+            LATEST_FLAG="--latest"
+          fi
+
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             # Keep the shell's description current, but never touch assets here:
             # the platforms own those, and they may be uploading right now.
             gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" \
-              --title "CrossDesk fork ${VERSION}" --notes "${NOTES}" ${PRERELEASE_FLAG}
+              --title "CrossDesk fork ${VERSION}" --notes "${NOTES}" \
+              ${PRERELEASE_FLAG} ${LATEST_FLAG}
             echo "${TAG} already exists; refreshed its description"
             exit 0
           fi
@@ -98,7 +112,7 @@ jobs:
           # failed create is only an error if the release still is not there.
           if gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" \
                --title "CrossDesk fork ${VERSION}" --notes "${NOTES}" \
-               --target "${REF}" ${PRERELEASE_FLAG}; then
+               --target "${REF}" ${PRERELEASE_FLAG} ${LATEST_FLAG}; then
             echo "Created ${TAG} from ${REF}"
           elif gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "${TAG} was created concurrently; continuing"
