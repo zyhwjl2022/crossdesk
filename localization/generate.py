@@ -116,6 +116,20 @@ def main():
             raise ValueError('Duplicate platform resource key')
         for key in keys:
             if key not in data['strings']: raise ValueError(f'Unknown resource: {key}')
+    # The generated iOS resources only carry the keys listed in platforms.ios, so
+    # a key that Swift looks up but the catalog does not list falls back to the
+    # literal source string in every locale. Nothing else catches that: the
+    # resource diff below compares catalog output against catalog output.
+    ios_keys=set(data['platforms']['ios'])
+    used=set()
+    for source in sorted((ROOT/'apps/ios').rglob('*.swift')):
+        used.update(re.findall(r'NSLocalizedString\(\s*"((?:[^"\\]|\\.)*)"',
+                               source.read_text(encoding='utf-8')))
+    unlisted=sorted(key.replace('\\"','"') for key in used
+                    if key.replace('\\"','"') not in ios_keys)
+    if unlisted:
+        raise ValueError('iOS looks up keys missing from platforms.ios: '
+                         + ', '.join(repr(key) for key in unlisted))
     mismatches=[]
     for relative,content in render(data).items():
         path=ROOT/relative

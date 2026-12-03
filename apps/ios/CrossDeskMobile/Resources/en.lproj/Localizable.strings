@@ -409,3 +409,5 @@
 "总计" = "Total";
 "显示网络状态" = "Show network status";
 "隐藏网络状态" = "Hide network status";
+"解码帧率" = "Decode FPS";
+"连接服务器后可获取最新公告。" = "Connect to the server to get the latest announcements.";

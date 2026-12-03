@@ -1477,10 +1477,14 @@ private struct FloatingSessionMenu: View {
                     }
                     FloatingControlButton(
                         title: networkBadgeVisible ? NSLocalizedString("隐藏网络状态", comment: "") : NSLocalizedString("显示网络状态", comment: ""),
-                        symbol: "gauge.with.dots.needle.bottom.50percent",
+                        // gauge.medium is iOS 16; the gauge.with.dots variant
+                        // needs iOS 17 and renders blank on this 16.0 target.
+                        symbol: "gauge.medium",
                         selected: networkBadgeVisible
                     ) {
-                        networkBadgeVisible.toggle()
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            networkBadgeVisible.toggle()
+                        }
                     }
                     if session.remotePlatform == .windows {
                         FloatingControlButton(title: "Ctrl+Alt+Del",

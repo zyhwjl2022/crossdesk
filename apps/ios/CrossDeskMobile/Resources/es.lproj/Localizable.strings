@@ -409,3 +409,5 @@
 "总计" = "Total";
 "显示网络状态" = "Mostrar estado de la red";
 "隐藏网络状态" = "Ocultar estado de la red";
+"解码帧率" = "FPS decodificados";
+"连接服务器后可获取最新公告。" = "Conéctese al servidor para obtener los últimos anuncios.";

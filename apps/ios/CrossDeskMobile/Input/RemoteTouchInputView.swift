@@ -797,12 +797,16 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
             recognizer.setTranslation(.zero, in: self)
             return
         }
+        // Resolve the pointer first: over letterboxing, or in relative mode
+        // before the pointer may start, there is nothing to scroll. Claiming
+        // the gesture before this check would latch it as `.scroll` while
+        // emitting nothing, and the pinch would then refuse the same gesture.
+        guard let point = pointerPoint(for: recognizer.location(in: self)) else { return }
         // A two-finger slide that has actually moved claims the interaction, so
         // a later spacing drift cannot turn it into a pinch halfway through.
         if twoFingerOwner == .undecided, travelled >= 6 {
             twoFingerOwner = .scroll
         }
-        guard let point = pointerPoint(for: recognizer.location(in: self)) else { return }
         let deltaX = Int(-translation.x / 12)
         let deltaY = Int(-translation.y / 12)
         if deltaX != 0 || deltaY != 0 {
