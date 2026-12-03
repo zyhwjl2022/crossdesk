@@ -102,14 +102,6 @@ jobs:
       CROSSDESK_VERSION_ARG: v${{ needs.resolve-version.outputs.version }}
       XMAKE_GLOBALDIR: D:\xmake_global
     steps:
-      - name: Cache xmake dependencies
-        uses: actions/cache@v5
-        with:
-          path: D:\xmake_global\.xmake\packages
-          key: "${{ runner.os }}-xmake-deps-intel-fork-${{ github.run_id }}"
-          restore-keys: |
-            ${{ runner.os }}-xmake-deps-intel-
-
       - name: Checkout code
         uses: actions/checkout@v5
         with:
@@ -119,6 +111,35 @@ jobs:
 
       - name: Initialize submodules
         run: git submodule update --init --recursive
+
+      - name: Set native dependency cache key
+        id: native-cache-key
+        shell: bash
+        env:
+          CACHE_ENVIRONMENT: ${{ runner.os }}-${{ runner.arch }}-xmake-deps-intel-fork-v1-xmake${{ env.XMAKE_MIN_VERSION }}
+          # Every file that calls add_requires, because those decide what lands
+          # in .xmake/packages. Hashing only the root file would leave a bumped
+          # option (slint, sdl3) on a cache hit, and a hit skips the save, so the
+          # download would repeat on every run.
+          DEPENDENCY_HASH: ${{ hashFiles('xmake.lua', 'deps/submodules/minirtc/xmake.lua', 'apps/desktop/xmake/options.lua', 'apps/desktop/xmake/platform.lua') }}
+        run: |
+          image="${ImageVersion:?Missing GitHub runner image version}"
+          # An empty hash would collapse every run onto one key and silently
+          # stop invalidating the cache, so treat it as an error.
+          if [[ -z "${DEPENDENCY_HASH}" ]]; then
+            echo "::error::could not hash the xmake dependency inputs"
+            exit 1
+          fi
+          prefix="${CACHE_ENVIRONMENT}-image${image}-"
+          printf 'prefix=%s\nkey=%s%s\n' "$prefix" "$prefix" "$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native dependencies
+        id: native-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: D:\xmake_global\.xmake\packages
+          key: ${{ steps.native-cache-key.outputs.key }}
+          restore-keys: ${{ steps.native-cache-key.outputs.prefix }}
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
@@ -178,6 +199,13 @@ jobs:
         run: |
           xmake f --CROSSDESK_VERSION=${{ env.CROSSDESK_VERSION_ARG }} --USE_CUDA=true -y
           xmake b -vy crossdesk
+
+      - name: Save native dependencies
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: D:\xmake_global\.xmake\packages
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
 
       - name: Package
         shell: pwsh
