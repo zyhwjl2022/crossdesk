@@ -139,7 +139,13 @@ jobs:
         with:
           path: D:\xmake_global\.xmake\packages
           key: ${{ steps.native-cache-key.outputs.key }}
-          restore-keys: ${{ steps.native-cache-key.outputs.prefix }}
+          # Caches saved before the key format changed still hold the packages
+          # for this dependency set. Fall back to them so the first run under
+          # the new key does not start from a cold download; once a run has
+          # saved under the new prefix this line can go.
+          restore-keys: |
+            ${{ steps.native-cache-key.outputs.prefix }}
+            Windows-xmake-deps-intel-
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
