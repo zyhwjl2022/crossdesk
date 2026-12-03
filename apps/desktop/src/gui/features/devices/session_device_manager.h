@@ -131,6 +131,8 @@ private:
   uint32_t output_device_ = 0;
   std::unordered_map<std::string, SDL_AudioStream*> output_streams_;
   std::chrono::steady_clock::time_point next_audio_output_retry_{};
+  // Rate-limits the playback resync log while the device is not draining.
+  std::chrono::steady_clock::time_point last_audio_resync_{};
   ScreenCapturerFactory *screen_capturer_factory_ = nullptr;
   ScreenCapturer *screen_capturer_ = nullptr;
   ScreenSharingPower screen_sharing_power_;

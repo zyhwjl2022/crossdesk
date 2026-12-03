@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <utility>
 
 #include "device_controller_factory.h"
@@ -33,6 +34,12 @@ constexpr auto kFrameDeadlineTolerance = std::chrono::milliseconds(1);
 #if defined(_WIN32) || defined(__OHOS__)
 constexpr auto kKeyboardCaptureRetryDelay = std::chrono::seconds(1);
 #endif
+// Playback is strictly in order and SDL keeps whatever is queued, so without a
+// bound a receiver stall (resolution switch, window reconfiguration, a long
+// GUI lock) turns into a permanent A/V offset: the backlog is played out in
+// real time and never catches up. Keep the same 250 ms of 48 kHz mono S16
+// backlog the microphone capture path already enforces.
+constexpr int kMaxAudioPlaybackQueuedBytes = 48000 * sizeof(int16_t) / 4;
 
 } // namespace
 
@@ -700,6 +707,21 @@ void SessionDeviceManager::PushAudio(const std::string& remote_id,
       return;
     }
     found = output_streams_.emplace(remote_id, stream).first;
+  }
+  // Drop stale audio instead of replaying it late forever. A short gap while
+  // resyncing to live is preferable to a multi-second offset that outlives the
+  // stall that produced it.
+  const int queued = SDL_GetAudioStreamQueued(found->second);
+  if (queued > 0 &&
+      static_cast<size_t>(queued) + size >
+          static_cast<size_t>(kMaxAudioPlaybackQueuedBytes)) {
+    SDL_ClearAudioStream(found->second);
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_audio_resync_ >= std::chrono::seconds(2)) {
+      last_audio_resync_ = now;
+      LOG_INFO("Audio playback backlog {} ms; resync to live",
+               queued * 1000 / 96000);
+    }
   }
   if (!SDL_PutAudioStreamData(found->second, data, static_cast<int>(size))) {
     LOG_ERROR("Failed to push audio data: {}", SDL_GetError());
