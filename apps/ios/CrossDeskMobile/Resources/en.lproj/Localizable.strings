@@ -406,3 +406,8 @@
 "轻点选中，双指缩放，再点编辑" = "Tap to select, pinch to resize, tap again to edit";
 "调整大小" = "Resize";
 "原生触控" = "Native touch";
+"总计" = "Total";
+"显示网络状态" = "Show network status";
+"隐藏网络状态" = "Hide network status";
+"解码帧率" = "Decode FPS";
+"连接服务器后可获取最新公告。" = "Connect to the server to get the latest announcements.";

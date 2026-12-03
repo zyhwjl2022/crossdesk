@@ -406,3 +406,8 @@
 "轻点选中，双指缩放，再点编辑" = "Toque para selecionar, ajuste o tamanho com dois dedos e toque de novo para editar";
 "调整大小" = "Alterar tamanho";
 "原生触控" = "Toque nativo";
+"总计" = "Total";
+"显示网络状态" = "Mostrar status da rede";
+"隐藏网络状态" = "Ocultar status da rede";
+"解码帧率" = "FPS decodificados";
+"连接服务器后可获取最新公告。" = "Conecte-se ao servidor para obter os anúncios mais recentes.";
