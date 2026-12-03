@@ -286,4 +286,22 @@ jobs:
           # the promise that what we shipped is what our branch contains.
           git merge --ff-only "origin/sync/upstream-v${VERSION}"
           git push origin "${BRANCH}"
+
+          # Point the release tag at the commit the assets were actually built
+          # from. `gh release upload`/`edit` never move a tag, so rebuilding a
+          # published version would otherwise leave the tag on the first build's
+          # commit and the download would claim the wrong source. Done here, not
+          # when the release is created, so the tag only ever names a commit whose
+          # build succeeded.
+          built="$(git rev-parse HEAD)"
+          tag="crossdesk-v${VERSION}"
+          current="$(git ls-remote origin "refs/tags/${tag}" | awk 'NR==1{print $1}')"
+          if [[ "${current}" != "${built}" ]]; then
+            echo "Moving ${tag} from ${current:0:8} to ${built:0:8}"
+            git tag -f "${tag}" "${built}"
+            git push --force origin "refs/tags/${tag}"
+          else
+            echo "${tag} already names ${built:0:8}"
+          fi
+
           git push origin --delete "sync/upstream-v${VERSION}" || true
