@@ -117,11 +117,21 @@ jobs:
         shell: bash
         env:
           CACHE_ENVIRONMENT: ${{ runner.os }}-${{ runner.arch }}-xmake-deps-intel-fork-v1-xmake${{ env.XMAKE_MIN_VERSION }}
-          # Every file that calls add_requires, because those decide what lands
-          # in .xmake/packages. Hashing only the root file would leave a bumped
-          # option (slint, sdl3) on a cache hit, and a hit skips the save, so the
-          # download would repeat on every run.
-          DEPENDENCY_HASH: ${{ hashFiles('xmake.lua', 'deps/submodules/minirtc/xmake.lua', 'apps/desktop/xmake/options.lua', 'apps/desktop/xmake/platform.lua') }}
+          # Hash everything that decides what lands in .xmake/packages: the
+          # add_requires calls, but also the package() recipes that define a
+          # package's content (version, URL, checksum, patches). A recipe-only
+          # change is not visible in the add_requires files, so hashing just
+          # those would leave it on a cache hit, and a hit skips the save, so
+          # the rebuild would repeat on every run.
+          # Same granularity as fork-ios.yml, which hashes the MiniRTC
+          # thirdparty recipes for the same reason.
+          DEPENDENCY_HASH: ${{ hashFiles(
+            'xmake.lua',
+            'deps/submodules/minirtc/xmake.lua',
+            'deps/submodules/minirtc/thirdparty/**',
+            'deps/thirdparty/**',
+            'apps/desktop/xmake/options.lua',
+            'apps/desktop/xmake/platform.lua') }}
         run: |
           image="${ImageVersion:?Missing GitHub runner image version}"
           # An empty hash would collapse every run onto one key and silently
