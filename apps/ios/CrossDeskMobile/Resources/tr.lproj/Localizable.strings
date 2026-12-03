@@ -411,3 +411,8 @@
 "隐藏网络状态" = "Ağ durumunu gizle";
 "解码帧率" = "Çözme FPS";
 "连接服务器后可获取最新公告。" = "En son duyuruları almak için sunucuya bağlanın.";
+"显示" = "Göster";
+"隐藏" = "Gizle";
+"会话设置" = "Oturum ayarları";
+"全局默认设置" = "Genel varsayılanlar";
+"使用设备专属设置" = "Cihaza özel ayarları kullan";

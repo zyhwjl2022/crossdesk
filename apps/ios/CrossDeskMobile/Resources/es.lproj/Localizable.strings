@@ -411,3 +411,8 @@
 "隐藏网络状态" = "Ocultar estado de la red";
 "解码帧率" = "FPS decodificados";
 "连接服务器后可获取最新公告。" = "Conéctese al servidor para obtener los últimos anuncios.";
+"显示" = "Mostrar";
+"隐藏" = "Ocultar";
+"会话设置" = "Ajustes de sesión";
+"全局默认设置" = "Valores predeterminados globales";
+"使用设备专属设置" = "Usar ajustes específicos del dispositivo";

@@ -56,7 +56,6 @@ struct RemoteSessionView: View {
     @Environment(\.hasVerticalSystemBar) private var hasVerticalSystemBar
     @StateObject private var mouseInput = RemoteMouseInput()
     @State private var gameActive = false
-    @State private var virtualMouseVisible = true
     @State private var surfaceFrame = CGRect.zero
     @State private var controlsFrame = CGRect.zero
     @StateObject private var systemKeyboardContext = RemoteKeyboardInputContext()
@@ -107,7 +106,7 @@ struct RemoteSessionView: View {
                                 pictureInPicture: session.pictureInPicture
                             )
 
-                            if mouseLayout == nil || mouseInput.showsHardwareCursor,
+                            if (mouseLayout == nil && (!session.nativeTouchEnabled || gameActive)) || mouseInput.showsHardwareCursor,
                                !gameActive || !session.supportsRelativeMouse, let cursorPosition,
                                session.pixelBuffer != nil {
                                 RemoteCursorOverlay(
@@ -142,9 +141,9 @@ struct RemoteSessionView: View {
                         videoSize: session.displayGeometrySize,
                         nativeTouch: session.nativeTouchEnabled && !gameActive && scenePhase == .active,
                         sendTouch: { session.bridge.sendTouch(contacts: $0, display: session.selectedDisplay) },
-                        fixedPicture: session.fixedPicture,
+                        fixedPicture: session.preferences.fixedPicture,
                         virtualMousePan: mouseLayout?.pan,
-                        controlMode: session.mouseControlMode,
+                        controlMode: session.preferences.mouseControlMode,
                         remoteCursorPosition: session.remoteCursorPosition,
                         remoteCursorPositionRevision: session.remoteCursorPositionRevision,
                         viewportScale: viewport.scale,
@@ -277,6 +276,7 @@ struct RemoteSessionView: View {
             }
         }
         .onAppear {
+            gameActive = session.preferences.gameMode && !session.privacyScreen.unlockNotice
             mouseInput.send = { x, y, flag, wheel in
                 cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
                 if flag == 1 || flag == 3 || flag == 5 { systemKeyboardContext.remoteFocusWillChange() }
@@ -317,7 +317,10 @@ struct RemoteSessionView: View {
             cursorPosition = nil
             viewport = RemoteViewportState()
         }
-        .onValueChange(of: session.mouseControlMode) { _ in
+        .onValueChange(of: session.nativeTouchEnabled) { _ in
+            mouseInput.showsHardwareCursor = false
+        }
+        .onValueChange(of: session.preferences.mouseControlMode) { _ in
             mouseInput.releaseAll()
             cursorPosition = session.remoteCursorPosition
             if let point = cursorPosition {
@@ -447,12 +450,12 @@ struct RemoteSessionView: View {
                                 mouseInput.releaseAll()
                                 keyboardInputVisible = false
                                 gameActive.toggle()
+                                session.editSessionPreferences { $0.gameMode = gameActive }
                                 statusMenuVisible = false
                             },
-                            virtualMouseVisible: virtualMouseVisible,
                             toggleMouse: {
                                 mouseInput.releaseAll()
-                                virtualMouseVisible.toggle()
+                                session.editSessionPreferences { $0.virtualMouseVisible.toggle() }
                                 statusMenuVisible = false
                             },
                             networkBadgeVisible: $networkBadgeVisible,
@@ -559,7 +562,7 @@ struct RemoteSessionView: View {
     }
 
     private var virtualMouseLayout: VirtualMouseLayout? {
-        guard !gameActive, !session.nativeTouchEnabled, virtualMouseVisible, session.pixelBuffer != nil,
+        guard !gameActive, !session.nativeTouchEnabled, session.preferences.virtualMouseVisible, session.pixelBuffer != nil,
               !controlsFrame.isEmpty,
               let rect = RemoteVideoGeometry.transformedRect(containerSize: surfaceFrame.size,
                     videoSize: session.displayGeometrySize, scale: viewport.scale, offset: viewport.offset)
@@ -575,7 +578,7 @@ struct RemoteSessionView: View {
                               width: size.width, height: size.height)
         }
         return VirtualMouseLayout(video: video, controls: controlsFrame.size, keyboard: keyboard,
-                                  target: mouseInput.virtualPointer, fixedPicture: session.fixedPicture)
+                                  target: mouseInput.virtualPointer, fixedPicture: session.preferences.fixedPicture)
     }
 
     private var dockedKeyboard: some View {
@@ -782,6 +785,53 @@ private struct RemoteKeyboardKeyCap: View {
     }
 }
 
+/// Tracks the original finger until it lifts or leaves the key. The SwiftUI
+/// button underneath remains the single-press action for accessibility.
+private struct RemoteDeleteKeyTouch: UIViewRepresentable {
+    let changed: (Bool) -> Void
+
+    final class Surface: UIControl {
+        var changed: ((Bool) -> Void)?
+        private var pressed = false
+
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            pressed = true
+            backgroundColor = UIColor.label.withAlphaComponent(0.16)
+            changed?(true)
+            return true
+        }
+
+        override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            if bounds.contains(touch.location(in: self)) { return true }
+            finishPress()
+            return false
+        }
+
+        override func endTracking(_ touch: UITouch?, with event: UIEvent?) { finishPress() }
+        override func cancelTracking(with event: UIEvent?) { finishPress() }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { finishPress() }
+        }
+
+        private func finishPress() {
+            guard pressed else { return }
+            pressed = false
+            backgroundColor = .clear
+            changed?(false)
+        }
+    }
+
+    func makeUIView(context: Context) -> Surface {
+        let view = Surface()
+        view.layer.cornerRadius = RemoteKeyboardMetrics.cornerRadius
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: Surface, context: Context) { view.changed = changed }
+}
+
 private struct RemoteKeyboardPressStyle: ButtonStyle {
     let backgroundColor: Color
 
@@ -949,6 +999,8 @@ private enum RemoteComputerKeyboardPage: String, CaseIterable {
 private struct RemoteComputerKeyboard: View {
     @ObservedObject var session: RemoteSessionModel
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var deleteRepeat: (code: UInt, task: Task<Void, Never>)?
     @StateObject private var feedback = RemoteKeyboardFeedback()
     let switchKeyboard: () -> Void
     let showShortcuts: () -> Void
@@ -1015,7 +1067,7 @@ private struct RemoteComputerKeyboard: View {
                             RemoteComputerKeyboardRow(
                                 keys: row,
                                 activeModifiers: activeModifiers,
-                                action: handleKey
+                                action: handleKey, deleteTouch: handleDeleteTouch
                             )
                         }
                     }
@@ -1025,7 +1077,7 @@ private struct RemoteComputerKeyboard: View {
                         RemoteComputerKeyboardRow(
                             keys: row,
                             activeModifiers: activeModifiers,
-                            action: handleKey,
+                            action: handleKey, deleteTouch: handleDeleteTouch,
                             fixedEdgeWidth: edgeKeyWidth
                         )
                         .frame(height: sharedRowHeight)
@@ -1034,7 +1086,7 @@ private struct RemoteComputerKeyboard: View {
                     RemoteComputerKeyboardRow(
                         keys: commonRow,
                         activeModifiers: activeModifiers,
-                        action: handleKey
+                        action: handleKey, deleteTouch: handleDeleteTouch
                     )
                     .frame(height: sharedRowHeight)
                 }
@@ -1045,6 +1097,7 @@ private struct RemoteComputerKeyboard: View {
         .foregroundStyle(RemoteKeyboardPalette.keyText)
         .buttonStyle(.plain)
         .background(RemoteKeyboardPalette.background)
+        .onValueChange(of: scenePhase) { if $0 != .active { stopDeleteRepeat() } }
         .onAppear { feedback.prepare() }
         .onDisappear {
             releaseModifiers()
@@ -1058,6 +1111,7 @@ private struct RemoteComputerKeyboard: View {
                 Button {
                     guard page != item else { return }
                     feedback.keyPressed()
+                    stopDeleteRepeat()
                     page = item
                 } label: {
                     Text(NSLocalizedString(item.rawValue, comment: ""))
@@ -1095,7 +1149,33 @@ private struct RemoteComputerKeyboard: View {
         }
     }
 
+    private func handleDeleteTouch(_ code: UInt, _ pressed: Bool) {
+        guard pressed else {
+            if deleteRepeat?.code == code { stopDeleteRepeat() }
+            return
+        }
+        stopDeleteRepeat()
+        let modifiers = Array(activeModifiers)
+        activeModifiers.removeAll()
+        feedback.keyPressed()
+        session.sendKeyChord(code, modifiers: modifiers)
+        let task = Task { @MainActor [session] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            while !Task.isCancelled {
+                session.sendKeyChord(code, modifiers: modifiers)
+                try? await Task.sleep(nanoseconds: 60_000_000)
+            }
+        }
+        deleteRepeat = (code, task)
+    }
+
+    private func stopDeleteRepeat() {
+        deleteRepeat?.task.cancel()
+        deleteRepeat = nil
+    }
+
     private func releaseModifiers() {
+        stopDeleteRepeat()
         activeModifiers.removeAll()
     }
 }
@@ -1104,6 +1184,7 @@ private struct RemoteComputerKeyboardRow: View {
     let keys: [RemoteComputerKey]
     let activeModifiers: Set<UInt>
     let action: (RemoteComputerKey) -> Void
+    let deleteTouch: (UInt, Bool) -> Void
     var fixedEdgeWidth: CGFloat? = nil
 
     var body: some View {
@@ -1133,6 +1214,12 @@ private struct RemoteComputerKeyboardRow: View {
                         action(key)
                     }
                     .frame(width: width)
+                    .overlay {
+                        if case let .stroke(code) = key.action, code == 0x08 || code == 0x2E {
+                            RemoteDeleteKeyTouch { deleteTouch(code, $0) }
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .accessibilityLabel(key.accessibilityLabel)
                 }
             }
@@ -1265,7 +1352,6 @@ private struct FloatingSessionMenu: View {
     @ObservedObject var session: RemoteSessionModel
     let gameActive: Bool
     let toggleGame: () -> Void
-    let virtualMouseVisible: Bool
     @Binding var networkBadgeVisible: Bool
     let toggleMouse: () -> Void
     let releaseMouse: () -> Void
@@ -1288,7 +1374,6 @@ private struct FloatingSessionMenu: View {
          columnCount: Int,
          gameActive: Bool,
          toggleGame: @escaping () -> Void,
-         virtualMouseVisible: Bool,
          toggleMouse: @escaping () -> Void,
          networkBadgeVisible: Binding<Bool>,
          releaseMouse: @escaping () -> Void,
@@ -1300,7 +1385,6 @@ private struct FloatingSessionMenu: View {
         self.columnCount = columnCount
         self.gameActive = gameActive
         self.toggleGame = toggleGame
-        self.virtualMouseVisible = virtualMouseVisible
         _networkBadgeVisible = networkBadgeVisible
         self.toggleMouse = toggleMouse
         self.releaseMouse = releaseMouse
@@ -1426,18 +1510,19 @@ private struct FloatingSessionMenu: View {
                             FloatingControlButton(title: NSLocalizedString("原生触控", comment: ""),
                                                   symbol: "hand.point.up.left", selected: session.nativeTouchEnabled) {
                                 releaseMouse()
-                                session.nativeTouchEnabled.toggle()
+                                session.editSessionPreferences { $0.nativeTouch.toggle() }
                             }
                         }
                         if !session.nativeTouchEnabled {
-                            FloatingControlButton(title: virtualMouseVisible ? NSLocalizedString("收起鼠标", comment: "") : NSLocalizedString("虚拟鼠标", comment: ""),
+                            FloatingControlButton(title: session.preferences.virtualMouseVisible ? NSLocalizedString("收起鼠标", comment: "") : NSLocalizedString("虚拟鼠标", comment: ""),
                                                   symbol: "computermouse", action: toggleMouse)
                             FloatingControlButton(
-                                title: session.mouseControlMode == .relative ? NSLocalizedString("相对鼠标", comment: "") : NSLocalizedString("绝对鼠标", comment: ""),
+                                title: session.preferences.mouseControlMode == .relative ? NSLocalizedString("相对鼠标", comment: "") : NSLocalizedString("绝对鼠标", comment: ""),
                                 symbol: "computermouse",
                                 action: {
-                                    session.mouseControlMode = session.mouseControlMode == .relative
-                                        ? .absolute : .relative
+                                    session.editSessionPreferences { profile in
+                                        profile.mouseControlMode = profile.mouseControlMode == .relative ? .absolute : .relative
+                                    }
                                 }
                             )
                         }
