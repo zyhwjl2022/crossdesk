@@ -1,8 +1,13 @@
 name: Sync upstream release
 
 # Keeps this fork level with upstream: once a day, look for a new upstream
-# release, merge upstream/mcp into our branch, build the Windows packages and
-# publish them as crossdesk-v<version>.
+# release, merge upstream/mcp into our branch, then build and publish Windows and
+# iOS from that one commit into a single release, crossdesk-v<version>.
+#
+# The two platforms are independent: each decides for itself whether its asset is
+# already published, and one platform failing does not stop the other from
+# publishing. Only the merge is shared, because both platforms must be built from
+# the same commit for one release tag to describe them honestly.
 #
 # A merge that conflicts outside submodules stops and opens an issue instead of
 # guessing, so a human resolves it. Submodule gitlink conflicts are mechanical
@@ -16,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: "Rebuild even when this release is already published."
+        description: "Rebuild even when both platforms are already published."
         required: false
         type: boolean
         default: false
@@ -31,9 +36,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The branch this fork maintains. It is not the repository default (mcp),
-  # which still tracks the upstream baseline.
-  FORK_BRANCH: feat/windows-enhancements
+  # The one branch this fork maintains, carrying both platforms. Scheduled
+  # workflows only run from the repository default branch, so this must stay the
+  # default branch name or the schedule silently stops firing.
+  FORK_BRANCH: feat/all-enhancements
 
 jobs:
   check:
@@ -42,6 +48,8 @@ jobs:
     outputs:
       version: ${{ steps.upstream.outputs.version }}
       needed: ${{ steps.decide.outputs.needed }}
+      windows_needed: ${{ steps.decide.outputs.windows_needed }}
+      ios_needed: ${{ steps.decide.outputs.ios_needed }}
       branch: ${{ steps.decide.outputs.branch }}
     steps:
       - name: Checkout our branch
@@ -71,7 +79,7 @@ jobs:
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "Upstream release: ${tag}"
 
-      - name: Decide whether to build
+      - name: Decide which platforms to build
         id: decide
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -80,18 +88,51 @@ jobs:
         run: |
           set -euo pipefail
           echo "branch=${FORK_BRANCH}" >> "$GITHUB_OUTPUT"
-          if [[ "${FORCE}" == "true" ]]; then
-            echo "needed=true" >> "$GITHUB_OUTPUT"
-            echo "Forced rebuild of ${VERSION}"
-            exit 0
+          TAG="crossdesk-v${VERSION}"
+
+          # An asset name identifies a platform, so a release that carries only
+          # one platform still leaves the other pending. Presence alone is not
+          # enough either: the build publishes before `promote` fast-forwards the
+          # branch, so a release whose promote step failed would otherwise look
+          # finished while our branch still lacks the commit it was built from.
+          # Require the tag to be contained in the branch as well.
+          published() {
+            local asset="$1"
+            gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --json assets --jq '.assets[].name' 2>/dev/null | grep -qxF "${asset}" || return 1
+            # Fetch into explicit local refs rather than reading FETCH_HEAD:
+            # with more than one ref requested FETCH_HEAD holds several lines and
+            # resolving it depends on their order.
+            # Delete the tag first: git refuses to update an existing tag
+            # ("would clobber existing tag") and still exits 0, so a stale local
+            # tag would be compared instead and a moved tag would look contained.
+            git tag -d "${TAG}" >/dev/null 2>&1 || true
+            git fetch --no-tags --force origin \
+              "refs/heads/${FORK_BRANCH}:refs/remotes/origin/${FORK_BRANCH}" \
+              "refs/tags/${TAG}:refs/tags/${TAG}" >/dev/null 2>&1 || return 1
+            git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null || return 1
+            git merge-base --is-ancestor "refs/tags/${TAG}" \
+              "refs/remotes/origin/${FORK_BRANCH}"
+          }
+
+          WINDOWS_ASSET="crossdesk-win-x64-v${VERSION}.exe"
+          IOS_ASSET="crossdesk-ios-arm64-unsigned-${VERSION}.ipa"
+
+          windows_needed=true
+          ios_needed=true
+          if [[ "${FORCE}" != "true" ]]; then
+            if published "${WINDOWS_ASSET}"; then windows_needed=false; fi
+            if published "${IOS_ASSET}"; then ios_needed=false; fi
           fi
-          # Our release tag records what we already shipped.
-          if gh release view "crossdesk-v${VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+
+          echo "windows_needed=${windows_needed}" >> "$GITHUB_OUTPUT"
+          echo "ios_needed=${ios_needed}" >> "$GITHUB_OUTPUT"
+          if [[ "${windows_needed}" == "false" && "${ios_needed}" == "false" ]]; then
             echo "needed=false" >> "$GITHUB_OUTPUT"
-            echo "crossdesk-v${VERSION} is already published; nothing to do"
+            echo "${TAG} already carries both platforms and is contained in ${FORK_BRANCH}; nothing to do"
           else
             echo "needed=true" >> "$GITHUB_OUTPUT"
-            echo "crossdesk-v${VERSION} is missing; a build is needed"
+            echo "Windows build needed: ${windows_needed}; iOS build needed: ${ios_needed}"
           fi
 
   merge:
@@ -128,8 +169,11 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "${BRANCH}"
 
+          # A partial retry merges again, and that is a no-op when this branch
+          # already contains upstream; the work branch then points at the same
+          # commit the published assets were built from.
           if git merge --no-edit upstream/mcp; then
-            echo "Merged cleanly"
+            echo "Merged cleanly (or already up to date)"
             exit 0
           fi
 
@@ -180,11 +224,33 @@ jobs:
           set -euo pipefail
           git push --force origin "sync/upstream-v${VERSION}"
 
-  build:
-    name: Build and publish
+  # One release carries both platforms, so create it once, before either build,
+  # rather than letting two parallel builds race to create it.
+  ensure-release:
+    name: Ensure the release exists
     needs: [check, merge]
     if: needs.check.outputs.needed == 'true'
+    uses: ./.github/workflows/fork-create-release.yml
+    with:
+      upstream_version: ${{ needs.check.outputs.version }}
+      ref: ${{ needs.merge.outputs.branch }}
+    secrets: inherit
+
+  build-windows:
+    name: Build and publish Windows packages
+    needs: [check, merge, ensure-release]
+    if: needs.check.outputs.windows_needed == 'true'
     uses: ./.github/workflows/fork-release.yml
+    with:
+      upstream_version: ${{ needs.check.outputs.version }}
+      ref: ${{ needs.merge.outputs.branch }}
+    secrets: inherit
+
+  build-ios:
+    name: Build and publish the unsigned iOS app
+    needs: [check, merge, ensure-release]
+    if: needs.check.outputs.ios_needed == 'true'
+    uses: ./.github/workflows/fork-ios.yml
     with:
       upstream_version: ${{ needs.check.outputs.version }}
       ref: ${{ needs.merge.outputs.branch }}
@@ -192,8 +258,14 @@ jobs:
 
   promote:
     name: Promote to our branch
-    needs: [check, merge, build]
-    if: needs.check.outputs.needed == 'true'
+    needs: [check, merge, build-windows, build-ios]
+    # A skipped build means "already published", which is not a failure. Promote
+    # as long as the merge is sound and at least one platform validated it, so a
+    # single platform's failure does not discard the merge and force the other
+    # platform to rebuild the next day.
+    if: >-
+      always() && needs.merge.result == 'success'
+      && (needs.build-windows.result != 'failure' || needs.build-ios.result != 'failure')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout our branch

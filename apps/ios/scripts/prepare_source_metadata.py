@@ -16,9 +16,10 @@ MINIRTC_URL = "https://github.com/kunkundi/minirtc"
 # checkout rather than upstream. The default keeps upstream builds unchanged.
 SOURCE_REPOSITORY = os.environ.get("CROSSDESK_SOURCE_REPOSITORY") or REPOSITORY_URL
 # Release tags that identify a corresponding source. Upstream uses "v" and
-# "ios-v"; this fork tags its own iOS releases "crossdesk-ios-v" so they cannot
-# collide with the tags fetched from upstream.
-RELEASE_TAG_PREFIXES = ("v", "ios-v", "crossdesk-ios-v")
+# "ios-v"; this fork publishes Windows and iOS into one release tagged
+# "crossdesk-v", so that prefix is the one an iOS build is normally cut from.
+# "crossdesk-ios-v" is kept because older releases used it.
+RELEASE_TAG_PREFIXES = ("v", "ios-v", "crossdesk-v", "crossdesk-ios-v")
 
 
 def git(*args, root=REPO):

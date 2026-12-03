@@ -266,19 +266,28 @@ so the runner can check out all corresponding sources.
 ## This fork's iOS builds
 
 This repository is a fork, so it publishes its own iOS packages instead of
-waiting for the App Store listing. Two fork-owned workflows do that:
+waiting for the App Store listing. The fork keeps **one branch for both
+platforms** (`feat/all-enhancements`, also the repository default branch), and
+one release carries both platforms:
 
 - [`Publish fork iOS release`](../../.github/workflows/fork-ios.yml) builds the
-  unsigned arm64 app and publishes it to a GitHub release tagged
-  `crossdesk-ios-v<version>`.
-- [`Sync upstream release for iOS`](../../.github/workflows/fork-sync-ios.yml)
-  runs daily, merges the newest upstream release into `feat/ios-enhancements`,
-  builds, and only fast-forwards the branch once the build succeeded. A merge
-  conflict outside submodules stops the run and opens an issue.
+  unsigned arm64 app and uploads it into the shared `crossdesk-v<version>`
+  release, next to the Windows packages.
+- [`Sync upstream release`](../../.github/workflows/fork-sync.yml) runs daily,
+  merges the newest upstream release into `feat/all-enhancements`, builds Windows
+  and iOS from that one commit, and only fast-forwards the branch once the merge
+  is sound. Each platform decides for itself whether its asset is already
+  published, so one platform failing does not block the other. A merge conflict
+  outside submodules stops the run and opens an issue.
+- [`Ensure fork release exists`](../../.github/workflows/fork-create-release.yml)
+  creates the shared release once, before either platform builds, so the two
+  parallel builds cannot race to create it.
 
-Both files must also exist on the repository's default branch
-(`feat/windows-enhancements`): GitHub only registers a workflow, and only
-honours its `schedule`, from that branch.
+Because one release tag points at one commit, both platforms must be built from
+the same commit — which is why they share a branch rather than following upstream
+separately. Scheduled workflows only run from the repository **default branch**,
+so `feat/all-enhancements` must stay the default branch or the daily sync
+silently stops firing.
 
 Each release carries two files:
 

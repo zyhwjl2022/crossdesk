@@ -1,7 +1,8 @@
 name: Publish fork iOS release
 
-# Builds this fork's unsigned iOS app and publishes it to a GitHub release
-# named "crossdesk-ios-v<version>".
+# Builds this fork's unsigned iOS app and publishes it into the shared
+# "crossdesk-v<version>" release, alongside the Windows packages. Both platforms
+# are built from the same commit, so one tag describes both honestly.
 #
 # The artifact is an UNSIGNED arm64 build. GitHub Actions has no Apple signing
 # identity, so an unsigned .ipa cannot be installed by the normal App Store or
@@ -9,9 +10,6 @@ name: Publish fork iOS release
 # TrollStore, Sideloadly, ...) that re-sign it with the user's own certificate,
 # or for source/audit purposes. The archive also ships the source metadata and
 # third-party notices that correspond to this fork's checkout.
-#
-# The tag prefix "crossdesk-ios-v" cannot collide with upstream's "ios-v*" tags
-# that this fork also fetches.
 #
 # Run it after merging an upstream release, or to rebuild the current version.
 
@@ -26,11 +24,6 @@ on:
         description: "Branch to build from. Leave blank to use the branch this workflow runs on."
         required: false
         type: string
-      prerelease:
-        description: "Mark the release as a pre-release."
-        required: false
-        type: boolean
-        default: false
   # Called by fork-sync.yml after merging an upstream release.
   workflow_call:
     inputs:
@@ -42,11 +35,6 @@ on:
         description: "Branch to build from."
         required: true
         type: string
-      prerelease:
-        description: "Mark the release as a pre-release."
-        required: false
-        type: boolean
-        default: false
     outputs:
       version:
         description: "The version that was published."
@@ -368,38 +356,19 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
-          TAG="crossdesk-ios-v${VERSION}"
-          NOTES="$(printf '%s\n' \
-            "This fork's unsigned iOS app for ${VERSION}." \
-            "" \
-            "The arm64 build is **unsigned**. GitHub Actions has no Apple signing" \
-            "identity, so install it by sideloading it with your own certificate" \
-            "(AltStore/SideStore, Sideloadly, TrollStore, ...), or use the archive" \
-            "as the corresponding-source and audit artifact." \
-            "" \
-            "- \`crossdesk-ios-arm64-unsigned-${VERSION}.ipa\` — sideloading shape (\`Payload/CrossDeskMobile.app\`)." \
-            "- \`crossdesk-ios-arm64-unsigned-${VERSION}.zip\` — the app, dSYMs, source metadata and third-party notices." \
-            "" \
-            "Source: this fork's \`${VERSION}\` build.")"
-          # macOS runners ship Bash 3.2, where expanding an empty array under
-          # `set -u` is an unbound-variable error. Build the flag list as words
-          # instead of relying on an array.
-          PRERELEASE_FLAG=""
-          if [[ "${PRERELEASE}" == "true" ]]; then
-            PRERELEASE_FLAG="--prerelease"
+          TAG="crossdesk-v${VERSION}"
+          # The release shell (title, notes, tag, target) is created once by
+          # fork-create-release.yml, because Windows and iOS publish into the
+          # same release in parallel. Creating it here too would race: both
+          # platforms could see "no release" and both call `gh release create`.
+          # This step therefore only uploads its own assets. Uploading is
+          # additive, so it never disturbs the other platform's assets.
+          if ! gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "::error::release ${TAG} is missing; fork-create-release.yml must run first"
+            exit 1
           fi
           # Re-running for the same version replaces the existing assets.
-          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" \
-              "${ZIP_FILE}" "${IPA_FILE}" --clobber
-            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" \
-              --title "CrossDesk fork iOS ${VERSION}" --notes "${NOTES}" ${PRERELEASE_FLAG}
-          else
-            gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" \
-              --title "CrossDesk fork iOS ${VERSION}" --notes "${NOTES}" \
-              --target "${{ needs.resolve-version.outputs.ref }}" ${PRERELEASE_FLAG} \
-              "${ZIP_FILE}" "${IPA_FILE}"
-          fi
+          gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+            "${ZIP_FILE}" "${IPA_FILE}" --clobber

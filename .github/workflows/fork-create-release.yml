@@ -1,0 +1,108 @@
+name: Ensure fork release exists
+
+# Both platforms publish into one release, "crossdesk-v<version>". Windows and
+# iOS build in parallel, so neither may create it unguarded: if both saw "no
+# release" and both called `gh release create`, one would fail. This workflow is
+# the single place that creates the release shell, and it tolerates losing the
+# race (the second caller sees the release appear and continues).
+#
+# Callers upload their own assets afterwards with `--clobber`. Uploading is
+# additive, so the platforms never overwrite each other and one platform's
+# failure cannot block the other's release.
+#
+# The tag is created from `ref`, which is the commit the caller built. Re-running
+# a version does not move an existing tag: moving published tags is surprising
+# and would break anyone who already recorded it.
+
+on:
+  workflow_call:
+    inputs:
+      upstream_version:
+        description: "Upstream version, e.g. 1.7.8-1-20261201."
+        required: true
+        type: string
+      ref:
+        description: "Branch or commit the release tag should point at."
+        required: true
+        type: string
+      prerelease:
+        description: "Mark the release as a pre-release."
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      tag:
+        description: "The release tag that was ensured."
+        value: ${{ jobs.ensure.outputs.tag }}
+
+permissions:
+  contents: write
+
+jobs:
+  ensure:
+    name: Ensure crossdesk-v${{ inputs.upstream_version }} exists
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.ensure.outputs.tag }}
+    steps:
+      - name: Ensure the release exists
+        id: ensure
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.upstream_version }}
+          REF: ${{ inputs.ref }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          TAG="crossdesk-v${VERSION}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          # One release carries both platforms, so its notes describe both.
+          NOTES="$(printf '%s\n' \
+            "This fork's packages for upstream release v${VERSION}." \
+            "" \
+            "Windows and iOS are built from the same commit and published to this" \
+            "release. A platform that has not finished yet simply has no asset here" \
+            "until its build succeeds; the daily sync retries only the missing one." \
+            "" \
+            "- \`crossdesk-win-x64-v${VERSION}.exe\` — Windows installer (unsigned; SmartScreen may warn)." \
+            "- \`crossdesk-ios-arm64-unsigned-${VERSION}.ipa\` — unsigned iOS app (\`Payload/CrossDeskMobile.app\`), for sideloading." \
+            "- \`crossdesk-ios-arm64-unsigned-${VERSION}.zip\` — iOS app, dSYMs, source metadata and third-party notices." \
+            "" \
+            "The Windows client reads the upstream manifest to learn that a newer" \
+            "release exists, then downloads from here, so the installer contains this" \
+            "fork's changes. While this release does not exist the client reports that" \
+            "the upstream release has not been merged." \
+            "" \
+            "The iOS app is **unsigned**: GitHub Actions has no Apple signing identity," \
+            "so install it with your own certificate (AltStore/SideStore, Sideloadly," \
+            "TrollStore, ...).")"
+
+          # Bash 3.2 (macOS runners) treats an empty array expansion under
+          # `set -u` as an unbound-variable error, so build words instead.
+          PRERELEASE_FLAG=""
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            # Keep the shell's description current, but never touch assets here:
+            # the platforms own those, and they may be uploading right now.
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --title "CrossDesk fork ${VERSION}" --notes "${NOTES}" ${PRERELEASE_FLAG}
+            echo "${TAG} already exists; refreshed its description"
+            exit 0
+          fi
+
+          # Losing this race is normal when both platforms start together, so a
+          # failed create is only an error if the release still is not there.
+          if gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+               --title "CrossDesk fork ${VERSION}" --notes "${NOTES}" \
+               --target "${REF}" ${PRERELEASE_FLAG}; then
+            echo "Created ${TAG} from ${REF}"
+          elif gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "${TAG} was created concurrently; continuing"
+          else
+            echo "::error::could not create or find release ${TAG}"
+            exit 1
+          fi

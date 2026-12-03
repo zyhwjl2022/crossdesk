@@ -21,11 +21,6 @@ on:
         description: "Branch to build from. Leave blank to use the branch this workflow runs on."
         required: false
         type: string
-      prerelease:
-        description: "Mark the release as a pre-release."
-        required: false
-        type: boolean
-        default: false
   # Called by fork-sync.yml after merging an upstream release.
   workflow_call:
     inputs:
@@ -37,11 +32,6 @@ on:
         description: "Branch to build from."
         required: true
         type: string
-      prerelease:
-        description: "Mark the release as a pre-release."
-        required: false
-        type: boolean
-        default: false
     outputs:
       version:
         description: "The upstream version that was published."
@@ -213,26 +203,21 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           $tag = "crossdesk-v$env:VERSION"
-          $notes = @"
-          This fork's Windows installer for upstream release v$env:VERSION.
-
-          The Windows client reports upstream version $env:VERSION and downloads from this
-          release, so the installer includes this fork's changes rather than the upstream
-          package. When a newer upstream release is detected but this release does not
-          exist yet, the client reports that the upstream release has not been merged.
-
-          Unsigned build: Windows SmartScreen may warn on first run.
-          "@
-          $flags = @()
-          if ($env:PRERELEASE -eq "true") { $flags += "--prerelease" }
-          # Re-running for the same version replaces the existing assets.
-          gh release view $tag --repo "${{ github.repository }}" 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag --repo "${{ github.repository }}" release/* --clobber
-            gh release edit $tag --repo "${{ github.repository }}" --title "CrossDesk fork $env:VERSION" --notes $notes @flags
-          } else {
-            gh release create $tag --repo "${{ github.repository }}" --title "CrossDesk fork $env:VERSION" --notes $notes --target "${{ needs.resolve-version.outputs.ref }}" @flags release/*
+          # The release shell (title, notes, tag, target) is created once by
+          # fork-create-release.yml, because Windows and iOS publish into the
+          # same release in parallel. Creating it here too would race: both
+          # platforms could see "no release" and both call `gh release create`.
+          # This step therefore only uploads its own assets. Uploading is
+          # additive, so it never disturbs the other platform's assets.
+          # Check by exit status, not by captured output: the release shell must
+          # exist before this step uploads into it.
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "release $tag is missing; fork-create-release.yml must run first"
+            exit 1
           }
+          # Re-running for the same version replaces the existing assets.
+          gh release upload $tag --repo "${{ github.repository }}" release/* --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
