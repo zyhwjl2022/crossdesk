@@ -40,6 +40,10 @@
 - **bundle 的 `MARKETING_VERSION` 只取上游版本的数字部分**（如 `1.7.8`），而 tag 与附件名保留完整版本（如 `1.7.8-1-20261201`）——因为 `1.7.8-20261201` 与 `1.7.8-1-20261201` 的数字前缀相同，只用数字会撞 tag。
 - 源码元数据里的仓库地址通过 `CROSSDESK_SOURCE_REPOSITORY` 指向本 fork。
 
+### 有意保留的手势差异
+
+- **双指上下滑动的方向与上游相反**（`RemoteTouchInputView.handleWheel`，只有 Y 轴取反）。上游对 X、Y 两轴都取反，导致屏幕上的双指手势与配对触控板路径（`handlePhysicalWheel`，Y 轴不取反）在同一个手指动作下滚动方向相反。本 fork 让 Y 轴与触控板路径一致。合并上游时若此处冲突，**保留我们的 Y 轴**，不要顺手改回上游写法。
+
 ## 发版与版本号
 
 - 版本号沿用上游（上游 Release 的 tag 去掉 `v`），本 fork 的 Release tag 加前缀：`crossdesk-v<版本>`，避免与上游 194 个 tag 撞名。两个平台共用这一个 tag。
