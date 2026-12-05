@@ -48,6 +48,7 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
     private var sessionActive = false
     private var starting = false
     private var paused = false
+    private var userRequested = false
     var requestFrame: (() -> Void)?
     var restoreInterface: (() -> Bool)?
     var playbackChanged: ((Bool) -> Void)?
@@ -97,6 +98,7 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         sessionActive = false
         starting = false
         paused = false
+        userRequested = false
         controller?.canStartPictureInPictureAutomaticallyFromInline = false
         controller?.stopPictureInPicture()
         controller?.invalidatePlaybackState()
@@ -118,8 +120,18 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         guard let controller, sessionActive,
               controller.isPictureInPicturePossible,
               !controller.isPictureInPictureActive else { return false }
+        userRequested = true
         controller.startPictureInPicture()
         return true
+    }
+
+    /// Some iOS versions still promote an active sample-buffer layer to PiP as
+    /// the app backgrounds, even with the automatic flag off. If the user never
+    /// asked for a window, close it rather than leave live-stream chrome over
+    /// the home screen.
+    func enforceManualOnly() {
+        guard !userRequested, controller?.isPictureInPictureActive == true else { return }
+        controller?.stopPictureInPicture()
     }
 
     @discardableResult
@@ -153,6 +165,7 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         guard self.controller === controller else { return }
         starting = false
         paused = false
+        userRequested = false
         playbackChanged?(true)
     }
 

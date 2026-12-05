@@ -346,7 +346,11 @@ struct RemoteSessionView: View {
         }
         .onValueChange(of: scenePhase) { phase in
             if phase != .active { mouseInput.releaseAll() }
-            if phase == .background { keyboardInputVisible = false }
+            if phase == .background {
+                keyboardInputVisible = false
+                // PiP is opt-in. Close any window the system opened on its own.
+                session.pictureInPicture.enforceManualOnly()
+            }
         }
         .onValueChange(of: keyboardInputVisible) { visible in
             if !visible {
