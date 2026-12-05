@@ -15511,6 +15511,76 @@
       "pt-BR": "Desligar monitores físicos",
       "tr": "Fiziksel ekranları kapat",
       "he": "כיבוי הצגים הפיזיים"
+    },
+    "左键": {
+      "zh-Hans": "左键",
+      "en": "Left",
+      "ru": "Левая",
+      "zh-Hant": "左鍵",
+      "ja": "左",
+      "ko": "왼쪽",
+      "de": "Links",
+      "fr": "Gauche",
+      "es": "Izquierdo",
+      "pt-BR": "Esquerdo",
+      "tr": "Sol",
+      "he": "שמאל"
+    },
+    "中键": {
+      "zh-Hans": "中键",
+      "en": "Middle",
+      "ru": "Средняя",
+      "zh-Hant": "中鍵",
+      "ja": "中",
+      "ko": "가운데",
+      "de": "Mitte",
+      "fr": "Milieu",
+      "es": "Central",
+      "pt-BR": "Meio",
+      "tr": "Orta",
+      "he": "אמצע"
+    },
+    "右键": {
+      "zh-Hans": "右键",
+      "en": "Right",
+      "ru": "Правая",
+      "zh-Hant": "右鍵",
+      "ja": "右",
+      "ko": "오른쪽",
+      "de": "Rechts",
+      "fr": "Droite",
+      "es": "Derecho",
+      "pt-BR": "Direito",
+      "tr": "Sağ",
+      "he": "ימין"
+    },
+    "滚轮": {
+      "zh-Hans": "滚轮",
+      "en": "Wheel",
+      "ru": "Колесо",
+      "zh-Hant": "滾輪",
+      "ja": "ホイール",
+      "ko": "휠",
+      "de": "Rad",
+      "fr": "Molette",
+      "es": "Rueda",
+      "pt-BR": "Roda",
+      "tr": "Tekerlek",
+      "he": "גלגלת"
+    },
+    "上下拖动可滚动画面": {
+      "zh-Hans": "上下拖动可滚动画面",
+      "en": "Drag up or down to scroll",
+      "ru": "Проведите вверх или вниз для прокрутки",
+      "zh-Hant": "上下拖曳可捲動畫面",
+      "ja": "上下にドラッグしてスクロール",
+      "ko": "위아래로 밀어 스크롤",
+      "de": "Zum Scrollen nach oben oder unten ziehen",
+      "fr": "Glissez vers le haut ou bas pour défiler",
+      "es": "Arrastra arriba o abajo para desplazar",
+      "pt-BR": "Arraste para cima ou baixo para rolar",
+      "tr": "Kaydırmak için yukarı veya aşağı sürükleyin",
+      "he": "גרור מעלה או מטה כדי לגלול"
     }
   },
   "desktop": {
@@ -17620,7 +17690,12 @@
       "隐藏",
       "会话设置",
       "全局默认设置",
-      "使用设备专属设置"
+      "使用设备专属设置",
+      "左键",
+      "中键",
+      "右键",
+      "滚轮",
+      "上下拖动可滚动画面"
     ],
     "harmony": [
       "OpenFEC 告知",

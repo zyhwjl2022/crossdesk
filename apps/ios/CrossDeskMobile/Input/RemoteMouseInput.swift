@@ -16,9 +16,11 @@ final class RemoteMouseInput: ObservableObject {
     private var gestureLeft = false
     private var virtualLeft = false
     private var virtualRight = false
+    private var virtualMiddle = false
     private(set) var hardwareButtons: Int = 0
     private var buttons: Int {
         hardwareButtons | (gestureLeft || virtualLeft ? 1 : 0) | (virtualRight ? 2 : 0)
+            | (virtualMiddle ? 4 : 0)
     }
 
     private func sendChanges(from previous: Int) {
@@ -35,7 +37,7 @@ final class RemoteMouseInput: ObservableObject {
         sendChanges(from: previous)
     }
 
-    var hasVirtualButton: Bool { virtualLeft || virtualRight }
+    var hasVirtualButton: Bool { virtualLeft || virtualRight || virtualMiddle }
 
     func position(x: Float, y: Float) {
         self.x = min(max(x, 0), 1)
@@ -75,6 +77,21 @@ final class RemoteMouseInput: ObservableObject {
         sendChanges(from: previous)
     }
 
+    /// The middle button has no left/right counterpart, so it gets its own
+    /// entry point rather than a fourth case in setVirtualButton.
+    /// `sendChanges` already maps button index 2 to middle_down/middle_up.
+    func setVirtualMiddle(down: Bool) {
+        guard virtualMiddle != down else { return }
+        if down {
+            setGestureLeft(false)
+            revision &+= 1
+        }
+        aimVirtualPointer()
+        let previous = buttons
+        virtualMiddle = down
+        sendChanges(from: previous)
+    }
+
     func clickRight() {
         guard buttons & 2 == 0 else { return }
         emit(3)
@@ -93,6 +110,7 @@ final class RemoteMouseInput: ObservableObject {
         setGestureLeft(false)
         setVirtualButton(left: true, down: false)
         setVirtualButton(left: false, down: false)
+        setVirtualMiddle(down: false)
         revision &+= 1
         cancelSurfaceInput?()
         didCancel?()

@@ -252,6 +252,23 @@ struct RemoteSessionView: View {
                     .zIndex(25)
             }
 
+            if session.isConnected, session.pixelBuffer != nil,
+               !gameActive, !keyboardInputVisible,
+               !session.privacyScreen.unlockNotice {
+                SessionFunctionBar(
+                    mouse: mouseInput,
+                    copy: { session.sendCopyCommand() },
+                    paste: { session.sendPasteCommand() },
+                    showKeyboard: { keyboardInputVisible = true }
+                )
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                // Below the floating menu (30) so an open menu still covers it,
+                // above the docked keyboard (20) which it hides itself for.
+                .zIndex(26)
+            }
+
             if session.isConnected && session.privacyScreen.unlockNotice {
                 privacyUnlockOverlay.zIndex(60)
             }

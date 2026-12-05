@@ -416,3 +416,8 @@
 "会话设置" = "Session settings";
 "全局默认设置" = "Global defaults";
 "使用设备专属设置" = "Use device-specific settings";
+"左键" = "Left";
+"中键" = "Middle";
+"右键" = "Right";
+"滚轮" = "Wheel";
+"上下拖动可滚动画面" = "Drag up or down to scroll";

@@ -1470,6 +1470,18 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         bridge.sendKeyChord(keyCode, modifiers: RemoteShortcut.modifierKeys.filter(modifiers.contains).map { NSNumber(value: $0) })
     }
 
+    /// Copy on the remote with the chord that platform actually uses. A Mac
+    /// wants Command+C; sending Ctrl+C there would reach the app as a plain C.
+    /// The conversion lives here, not in the button view, so every caller of
+    /// the function bar gets it.
+    func sendCopyCommand() { sendClipboardChord(keyCode: 67) }
+    func sendPasteCommand() { sendClipboardChord(keyCode: 86) }
+
+    private func sendClipboardChord(keyCode: UInt) {
+        let modifier: UInt = remotePlatform == .macos ? 91 : 17  // Cmd : Ctrl
+        sendKeyChord(keyCode, modifiers: [modifier])
+    }
+
     func showKeyboardCompositionHint() {
         keyboardInputStatus = NSLocalizedString("请先选词或取消组词", comment: "")
     }
