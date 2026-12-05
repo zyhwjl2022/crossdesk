@@ -1523,6 +1523,12 @@ private struct FloatingSessionMenu: View {
                     if !gameActive {
                         FloatingControlButton(title: NSLocalizedString("键盘", comment: ""), symbol: "keyboard",
                                               action: showKeyboard)
+                        // PiP is never entered automatically; the user asks for it
+                        // here. pip is an iOS 14 symbol, safe on this 16.0 target.
+                        FloatingControlButton(title: NSLocalizedString("小窗模式", comment: ""), symbol: "pip") {
+                            close()
+                            session.pictureInPicture.start()
+                        }
                         if session.supportsNativeTouch {
                             FloatingControlButton(title: NSLocalizedString("原生触控", comment: ""),
                                                   symbol: "hand.point.up.left", selected: session.nativeTouchEnabled) {

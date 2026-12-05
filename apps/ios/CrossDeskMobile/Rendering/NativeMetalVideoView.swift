@@ -69,7 +69,10 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         let controller = AVPictureInPictureController(contentSource: source)
         controller.delegate = self
         controller.requiresLinearPlayback = true
-        controller.canStartPictureInPictureAutomaticallyFromInline = sessionActive
+        // Never promote the session on its own. Entering PiP is a choice made
+        // from the session menu, so leaving the app no longer opens a system
+        // window that shows live-stream chrome for a desktop.
+        controller.canStartPictureInPictureAutomaticallyFromInline = false
         self.controller = controller
     }
 
@@ -86,7 +89,7 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         } catch {
             NSLog("CrossDesk could not activate Picture in Picture audio session: %@", error.localizedDescription)
         }
-        controller?.canStartPictureInPictureAutomaticallyFromInline = true
+        controller?.canStartPictureInPictureAutomaticallyFromInline = false
         controller?.invalidatePlaybackState()
     }
 
@@ -105,6 +108,18 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         if controller?.isPictureInPictureActive == true { controller?.stopPictureInPicture() }
         controller?.invalidatePlaybackState()
         playbackChanged?(true)
+    }
+
+    /// PiP is entered from the session menu. `startPictureInPicture` is a no-op
+    /// unless the system reports it is possible, so the caller can offer the
+    /// menu item unconditionally and let this report whether it took.
+    @discardableResult
+    func start() -> Bool {
+        guard let controller, sessionActive,
+              controller.isPictureInPicturePossible,
+              !controller.isPictureInPictureActive else { return false }
+        controller.startPictureInPicture()
+        return true
     }
 
     @discardableResult

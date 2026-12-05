@@ -15553,6 +15553,20 @@
       "pt-BR": "Roda",
       "tr": "Tekerlek",
       "he": "גלגלת"
+    },
+    "小窗模式": {
+      "zh-Hans": "小窗模式",
+      "en": "Picture in Picture",
+      "ru": "Картинка в картинке",
+      "zh-Hant": "子母畫面",
+      "ja": "ピクチャ・イン・ピクチャ",
+      "ko": "화면 속 화면",
+      "de": "Bild-in-Bild",
+      "fr": "Image dans l'image",
+      "es": "Imagen en imagen",
+      "pt-BR": "Imagem em imagem",
+      "tr": "Resim içinde resim",
+      "he": "תמונה בתוך תמונה"
     }
   },
   "desktop": {
@@ -17665,7 +17679,8 @@
       "使用设备专属设置",
       "左键",
       "右键",
-      "滚轮"
+      "滚轮",
+      "小窗模式"
     ],
     "harmony": [
       "OpenFEC 告知",
