@@ -17,7 +17,7 @@ struct SessionFunctionBar: View {
     /// Matches the navy the pointer icons are drawn with.
     private static let ink = Color(red: 4 / 255, green: 11 / 255, blue: 24 / 255)
     private static let seam = Color.primary.opacity(0.10)
-    private static let rowHeight: CGFloat = 52
+    private static let rowHeight: CGFloat = 32
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,7 +76,7 @@ struct SessionFunctionBar: View {
                 .resizable()
                 .renderingMode(.original)
                 .scaledToFit()
-                .frame(height: 28)
+                .frame(height: 20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
@@ -132,7 +132,7 @@ private struct WheelSurface: View {
                 .resizable()
                 .renderingMode(.original)
                 .scaledToFit()
-                .frame(height: 30)
+                .frame(height: 22)
                 .allowsHitTesting(false)
             Color.clear.contentShape(Rectangle())
         }
