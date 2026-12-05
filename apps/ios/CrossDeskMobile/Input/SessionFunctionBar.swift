@@ -17,7 +17,7 @@ struct SessionFunctionBar: View {
     /// Matches the navy the pointer icons are drawn with.
     private static let ink = Color(red: 4 / 255, green: 11 / 255, blue: 24 / 255)
     private static let seam = Color.white.opacity(0.22)
-    private static let rowHeight: CGFloat = 32
+    private static let rowHeight: CGFloat = 64
     /// The pointer keys sit this far above the bottom row, which stays on the
     /// bottom edge. 5 row heights, as asked.
     private static let pointerLift: CGFloat = 160
@@ -58,11 +58,6 @@ struct SessionFunctionBar: View {
         // shadow. A tinted dock was what the user saw as grey keys.
         .ignoresSafeArea(edges: .bottom)
         .environment(\.layoutDirection, .leftToRight)
-        .onAppear {
-            // A pointer key sends whatever position the mouse input holds. Put it
-            // in the middle of the remote when nothing has aimed it yet.
-            if mouse.virtualPointer == nil { mouse.virtualPointer = CGPoint(x: 0.5, y: 0.5) }
-        }
     }
 
     private var seamView: some View {
@@ -76,7 +71,7 @@ struct SessionFunctionBar: View {
                 .resizable()
                 .renderingMode(.original)
                 .scaledToFit()
-                .frame(height: 20)
+                .frame(height: 40)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
@@ -133,7 +128,7 @@ private struct WheelSurface: View {
                 .resizable()
                 .renderingMode(.original)
                 .scaledToFit()
-                .frame(height: 22)
+                .frame(height: 44)
                 .allowsHitTesting(false)
             Color.clear.contentShape(Rectangle())
         }
