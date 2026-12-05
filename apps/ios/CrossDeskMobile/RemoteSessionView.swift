@@ -261,8 +261,8 @@ struct RemoteSessionView: View {
                     paste: { session.sendPasteCommand() },
                     showKeyboard: { keyboardInputVisible = true }
                 )
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+                // Flush with the bottom edge: the bar owns its own safe-area
+                // padding so its material reaches the screen edge.
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 // Below the floating menu (30) so an open menu still covers it,
                 // above the docked keyboard (20) which it hides itself for.

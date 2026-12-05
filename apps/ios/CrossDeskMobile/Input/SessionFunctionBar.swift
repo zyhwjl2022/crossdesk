@@ -1,192 +1,131 @@
 import SwiftUI
 
-/// Function keys pinned to the bottom of the session screen: pointer buttons on
+/// Function keys docked to bottom edge of the session screen: pointer keys on
 /// the upper row, clipboard and keyboard on the lower one.
 ///
-/// The labels are text only. `arrow.up` is the sole SF Symbol, and it is one the
-/// app already renders elsewhere; the rest of the session UI leans on symbols,
-/// but this bar targets iOS 16 and no local symbol-availability table was
-/// available to check names the app does not already use.
-///
-/// Kept separate from `VirtualMouseBar`, which is a draggable mouse-shaped pad
-/// the user can hide. This bar stays put so the pointer, clipboard and keyboard
-/// keys are always one tap away.
+/// The pointer icons come from the UU Remote APK, so they keep their own navy
+/// and blue palette and are drawn with original colours — templating them would
+/// flatten the highlighted half that tells left from right. That only works on a
+/// light chip, so the chips stay light in both appearances and the label ink is
+/// fixed rather than `.primary`.
 struct SessionFunctionBar: View {
     let mouse: RemoteMouseInput
     let copy: () -> Void
     let paste: () -> Void
     let showKeyboard: () -> Void
 
+    /// Matches the navy the pointer icons are drawn with.
+    private static let ink = Color(red: 4 / 255, green: 11 / 255, blue: 24 / 255)
+    private static let chip = Color.white.opacity(0.92)
+    private static let rowHeight: CGFloat = 52
+
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                PointerKey(title: NSLocalizedString("左键", comment: ""), kind: .left, mouse: mouse)
-                WheelKey(mouse: mouse)
-                PointerKey(title: NSLocalizedString("中键", comment: ""), kind: .middle, mouse: mouse)
-                PointerKey(title: NSLocalizedString("右键", comment: ""), kind: .right, mouse: mouse)
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                iconKey("FunctionKeyLeft", label: NSLocalizedString("左键", comment: "")) {
+                    click(left: true)
+                }
+                wheelKey
+                iconKey("FunctionKeyRight", label: NSLocalizedString("右键", comment: "")) {
+                    click(left: false)
+                }
             }
-            HStack(spacing: 6) {
-                TapKey(title: NSLocalizedString("复制", comment: ""), action: copy)
-                TapKey(title: NSLocalizedString("粘贴", comment: ""), action: paste)
-                TapKey(title: NSLocalizedString("键盘", comment: ""), action: showKeyboard)
+            HStack(spacing: 8) {
+                textKey(NSLocalizedString("复制", comment: ""), action: copy)
+                textKey(NSLocalizedString("粘贴", comment: ""), action: paste)
+                textKey(NSLocalizedString("键盘", comment: ""), action: showKeyboard)
             }
         }
-        .padding(6)
-        .frame(maxWidth: 420)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        )
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.12))
+                        .frame(height: 0.5)
+                }
+                // The bar has to reach the physical bottom edge. Its content
+                // stays inside the safe area, so the home indicator never covers
+                // a key, while the material closes the gap the user saw.
+                .ignoresSafeArea(edges: .bottom)
+        }
         .environment(\.layoutDirection, .leftToRight)
         .onAppear {
-            // A pointer button sends whatever position the mouse input holds. Put
-            // it on the middle of the remote when the virtual pointer has not been
-            // placed yet, so the first click is not aimed at an arbitrary corner.
+            // A pointer key sends whatever position the mouse input holds. Put it
+            // in the middle of the remote when nothing has aimed it yet.
             if mouse.virtualPointer == nil { mouse.virtualPointer = CGPoint(x: 0.5, y: 0.5) }
         }
     }
-}
 
-private enum PointerButtonKind { case left, middle, right }
-
-private struct PointerKey: View {
-    let title: String
-    let kind: PointerButtonKind
-    let mouse: RemoteMouseInput
-    @State private var pressed = false
-    @State private var lastTranslation = CGSize.zero
-
-    var body: some View {
-        KeyFace(title: title, pressed: pressed, height: 44)
-            .contentShape(Rectangle())
-            .gesture(
-                // minimumDistance 0 delivers the press on touch down. Dragging
-                // still moves the remote pointer, so these keys behave like the
-                // click areas of a physical mouse rather than plain buttons.
-                DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                    .onChanged { value in
-                        if !pressed {
-                            pressed = true
-                            lastTranslation = .zero
-                            set(down: true)
-                        }
-                        let delta = CGSize(width: value.translation.width - lastTranslation.width,
-                                           height: value.translation.height - lastTranslation.height)
-                        lastTranslation = value.translation
-                        if delta != .zero { mouse.moveVirtualPointer(by: delta) }
-                    }
-                    .onEnded { _ in
-                        pressed = false
-                        lastTranslation = .zero
-                        set(down: false)
-                    }
-            )
-            // DragGesture has no cancel callback. If the bar is torn down while
-            // the key is held (session ended, game mode, keyboard shown), the
-            // remote would otherwise keep the button down forever.
-            .onDisappear {
-                if pressed {
-                    pressed = false
-                    lastTranslation = .zero
-                    set(down: false)
-                }
-            }
-            .accessibilityLabel(title)
-            .accessibilityAddTraits(.isButton)
-    }
-
-    private func set(down: Bool) {
-        switch kind {
-        case .left: mouse.setVirtualButton(left: true, down: down)
-        case .right: mouse.setVirtualButton(left: false, down: down)
-        case .middle: mouse.setVirtualMiddle(down: down)
-        }
-    }
-}
-
-/// One 44 pt drag target with an up/down pair drawn on it. A single cell keeps
-/// the row aligned with the other keys, and dragging keeps the target full size
-/// instead of splitting it into two sub-44 pt halves.
-private struct WheelKey: View {
-    let mouse: RemoteMouseInput
-    @State private var lastTranslation: CGFloat = 0
-    @State private var remainder: CGFloat = 0
-
-    var body: some View {
-        ZStack {
-            KeyFace(title: "", pressed: false, height: 44)
-            VStack(spacing: 0) {
-                Image(systemName: "arrow.up")
-                Image(systemName: "arrow.up").rotationEffect(.degrees(180))
-            }
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(.secondary)
-            .allowsHitTesting(false)
-        }
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .onChanged { value in
-                    let delta = value.translation.height - lastTranslation
-                    lastTranslation = value.translation.height
-                    remainder += delta
-                    let ticks = Int(remainder / 10)
-                    guard ticks != 0 else { return }
-                    // Finger down scrolls the content down, matching the wheel on
-                    // the draggable mouse pad.
-                    for _ in 0..<min(abs(ticks), 32) { mouse.scroll(ticks > 0 ? -1 : 1) }
-                    remainder -= CGFloat(ticks) * 10
-                }
-                .onEnded { _ in
-                    lastTranslation = 0
-                    remainder = 0
-                }
-        )
-        .accessibilityLabel(NSLocalizedString("滚轮", comment: ""))
-        .accessibilityHint(NSLocalizedString("上下拖动可滚动画面", comment: ""))
-    }
-}
-
-private struct TapKey: View {
-    let title: String
-    let action: () -> Void
-
-    var body: some View {
+    private func iconKey(_ asset: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            KeyFace(title: title, pressed: false, height: 44)
+            Image(asset)
+                .resizable()
+                .renderingMode(.original)
+                .scaledToFit()
+                .frame(height: 26)
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.rowHeight)
+                .background(Self.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(KeyPressStyle())
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func textKey(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Self.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.rowHeight)
+                .background(Self.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
         .accessibilityLabel(title)
     }
-}
 
-private struct KeyFace: View {
-    let title: String
-    let pressed: Bool
-    let height: CGFloat
-
-    var body: some View {
-        Text(title)
-            .font(.system(size: 12, weight: .semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .background(Color.primary.opacity(pressed ? 0.26 : 0.10),
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    /// One cell, tapped high for up and low for down. Splitting it into two
+    /// stacked buttons would leave each half under the minimum touch target.
+    private var wheelKey: some View {
+        ZStack {
+            Image("FunctionKeyWheel")
+                .resizable()
+                .renderingMode(.original)
+                .scaledToFit()
+                .frame(height: 30)
+                .allowsHitTesting(false)
+            VStack(spacing: 0) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { mouse.scroll(1) }
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { mouse.scroll(-1) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.rowHeight)
+        .background(Self.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement()
+        .accessibilityLabel(NSLocalizedString("滚轮", comment: ""))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: mouse.scroll(1)
+            case .decrement: mouse.scroll(-1)
+            default: break
+            }
+        }
     }
-}
 
-private struct KeyPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.16 : 0))
-                    .allowsHitTesting(false)
-            )
+    private func click(left: Bool) {
+        mouse.setVirtualButton(left: left, down: true)
+        mouse.setVirtualButton(left: left, down: false)
     }
 }
