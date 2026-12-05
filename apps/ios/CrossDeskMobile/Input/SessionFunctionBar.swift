@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// Function keys docked to bottom edge of the session screen: pointer keys on
-/// the upper row, clipboard and keyboard on the lower one.
+/// Function keys docked to the bottom edge of the session screen: pointer keys
+/// on the upper row, clipboard and keyboard on the lower one.
 ///
-/// The pointer icons come from the UU Remote APK, so they keep their own navy
-/// and blue palette and are drawn with original colours — templating them would
-/// flatten the highlighted half that tells left from right. That only works on a
-/// light chip, so the chips stay light in both appearances and the label ink is
-/// fixed rather than `.primary`.
+/// The pointer icons come from the UU Remote APK and keep their own navy and
+/// blue palette — templating them would flatten the highlighted half that tells
+/// left from right. They are drawn straight on the dock, with no chip behind
+/// them, so the dock itself has to stay light enough for them to read; the
+/// translucent white tint over the material does that in either appearance.
 struct SessionFunctionBar: View {
     let mouse: RemoteMouseInput
     let copy: () -> Void
@@ -16,43 +16,47 @@ struct SessionFunctionBar: View {
 
     /// Matches the navy the pointer icons are drawn with.
     private static let ink = Color(red: 4 / 255, green: 11 / 255, blue: 24 / 255)
-    private static let chip = Color.white.opacity(0.92)
+    private static let seam = Color.primary.opacity(0.10)
     private static let rowHeight: CGFloat = 52
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
                 iconKey("FunctionKeyLeft", label: NSLocalizedString("左键", comment: "")) {
                     click(left: true)
                 }
+                seamView
                 wheelKey
+                seamView
                 iconKey("FunctionKeyRight", label: NSLocalizedString("右键", comment: "")) {
                     click(left: false)
                 }
             }
-            HStack(spacing: 8) {
+            .frame(height: Self.rowHeight)
+            Rectangle().fill(Self.seam).frame(height: 0.5)
+            HStack(spacing: 0) {
                 textKey(NSLocalizedString("复制", comment: ""), action: copy)
+                seamView
                 textKey(NSLocalizedString("粘贴", comment: ""), action: paste)
+                seamView
                 textKey(NSLocalizedString("键盘", comment: ""), action: showKeyboard)
             }
+            .frame(height: Self.rowHeight)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
+        // The keys themselves have to reach the bottom edge, so the whole bar
+        // ignores the safe area and keeps only a few points of clearance. A
+        // larger inset here is what left the strip of video the user saw.
+        .padding(.bottom, 6)
         .background {
             Rectangle()
                 .fill(.ultraThinMaterial)
+                .overlay { Color.white.opacity(0.5) }
                 .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.12))
-                        .frame(height: 0.5)
+                    Rectangle().fill(Self.seam).frame(height: 0.5)
                 }
-                // The bar has to reach the physical bottom edge. Its content
-                // stays inside the safe area, so the home indicator never covers
-                // a key, while the material closes the gap the user saw.
-                .ignoresSafeArea(edges: .bottom)
         }
+        .ignoresSafeArea(edges: .bottom)
         .environment(\.layoutDirection, .leftToRight)
         .onAppear {
             // A pointer key sends whatever position the mouse input holds. Put it
@@ -61,16 +65,20 @@ struct SessionFunctionBar: View {
         }
     }
 
+    private var seamView: some View {
+        Rectangle().fill(Self.seam).frame(width: 0.5).frame(maxHeight: .infinity)
+    }
+
     private func iconKey(_ asset: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
+            // No chip: the icon sits on the dock, transparent behind it.
             Image(asset)
                 .resizable()
                 .renderingMode(.original)
                 .scaledToFit()
-                .frame(height: 26)
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.rowHeight)
-                .background(Self.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(height: 28)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -83,17 +91,42 @@ struct SessionFunctionBar: View {
                 .foregroundStyle(Self.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.rowHeight)
-                .background(Self.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
     }
 
-    /// One cell, tapped high for up and low for down. Splitting it into two
-    /// stacked buttons would leave each half under the minimum touch target.
+    /// Dragging scrolls continuously; a tap does not, because a single tap has
+    /// no direction to infer.
     private var wheelKey: some View {
+        WheelSurface(mouse: mouse)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement()
+            .accessibilityLabel(NSLocalizedString("滚轮", comment: ""))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: mouse.scroll(1)
+                case .decrement: mouse.scroll(-1)
+                default: break
+                }
+            }
+    }
+
+    private func click(left: Bool) {
+        mouse.setVirtualButton(left: left, down: true)
+        mouse.setVirtualButton(left: left, down: false)
+    }
+}
+
+/// Wheel tread icon plus the drag that turns finger distance into scroll ticks.
+private struct WheelSurface: View {
+    let mouse: RemoteMouseInput
+    @State private var lastTranslation: CGFloat = 0
+    @State private var remainder: CGFloat = 0
+
+    var body: some View {
         ZStack {
             Image("FunctionKeyWheel")
                 .resizable()
@@ -101,31 +134,25 @@ struct SessionFunctionBar: View {
                 .scaledToFit()
                 .frame(height: 30)
                 .allowsHitTesting(false)
-            VStack(spacing: 0) {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { mouse.scroll(1) }
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { mouse.scroll(-1) }
-            }
+            Color.clear.contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: Self.rowHeight)
-        .background(Self.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .accessibilityElement()
-        .accessibilityLabel(NSLocalizedString("滚轮", comment: ""))
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: mouse.scroll(1)
-            case .decrement: mouse.scroll(-1)
-            default: break
-            }
-        }
-    }
-
-    private func click(left: Bool) {
-        mouse.setVirtualButton(left: left, down: true)
-        mouse.setVirtualButton(left: left, down: false)
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { value in
+                    let delta = value.translation.height - lastTranslation
+                    lastTranslation = value.translation.height
+                    remainder += delta
+                    let ticks = Int(remainder / 10)
+                    guard ticks != 0 else { return }
+                    // Finger down scrolls the content down, matching the wheel on
+                    // the draggable mouse pad.
+                    for _ in 0..<min(abs(ticks), 32) { mouse.scroll(ticks > 0 ? -1 : 1) }
+                    remainder -= CGFloat(ticks) * 10
+                }
+                .onEnded { _ in
+                    lastTranslation = 0
+                    remainder = 0
+                }
+        )
     }
 }
