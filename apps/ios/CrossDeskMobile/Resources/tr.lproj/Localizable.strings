@@ -423,3 +423,4 @@
 "已在后台挂起，返回后自动恢复" = "Arka planda askıya alındı. Döndüğünüzde otomatik bağlanır.";
 "正在恢复连接…" = "Bağlantı geri yükleniyor…";
 "无法恢复连接，请重新连接。" = "Bağlantı geri yüklenemedi. Lütfen yeniden bağlanın.";
+"组合键" = "Kombinasyon";

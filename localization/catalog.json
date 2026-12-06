@@ -15609,6 +15609,20 @@
       "pt-BR": "Não foi possível restaurar a conexão. Conecte-se novamente.",
       "tr": "Bağlantı geri yüklenemedi. Lütfen yeniden bağlanın.",
       "he": "לא ניתן היה לשחזר את החיבור. התחבר שוב."
+    },
+    "组合键": {
+      "zh-Hans": "组合键",
+      "en": "Chord",
+      "ru": "Сочетание",
+      "zh-Hant": "組合鍵",
+      "ja": "組合せキー",
+      "ko": "조합 키",
+      "de": "Tastenkombination",
+      "fr": "Combinaison",
+      "es": "Combinación",
+      "pt-BR": "Combinação",
+      "tr": "Kombinasyon",
+      "he": "צירוף מקשים"
     }
   },
   "desktop": {
@@ -17725,7 +17739,8 @@
       "小窗模式",
       "已在后台挂起，返回后自动恢复",
       "正在恢复连接…",
-      "无法恢复连接，请重新连接。"
+      "无法恢复连接，请重新连接。",
+      "组合键"
     ],
     "harmony": [
       "OpenFEC 告知",

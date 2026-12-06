@@ -1027,6 +1027,9 @@ private struct RemoteComputerKeyboard: View {
     let showShortcuts: () -> Void
     let dismiss: () -> Void
     @State private var activeModifiers: Set<UInt> = []
+    /// Off by default: a modifier key sends itself, so it can be pressed alone.
+    /// On, it latches and the next key is sent as a chord.
+    @State private var chordMode = false
     @State private var page: RemoteComputerKeyboardPage = .input
 
     private var commonRow: [RemoteComputerKey] { [
@@ -1040,14 +1043,12 @@ private struct RemoteComputerKeyboard: View {
     var body: some View {
         VStack(spacing: 0) {
             RemoteKeyboardToolbar(
-                switchKeyboard: {
+                // This is the computer keyboard already; the left key only names it.
+                showComputer: {},
+                showSystem: {
                     feedback.keyPressed()
                     releaseModifiers()
                     switchKeyboard()
-                },
-                more: {
-                    releaseModifiers()
-                    showShortcuts()
                 },
                 dismiss: {
                     feedback.keyPressed()
@@ -1056,10 +1057,10 @@ private struct RemoteComputerKeyboard: View {
                 },
                 dismissAccessibilityLabel: NSLocalizedString("收起电脑键盘", comment: "")
             ) {
-                if verticalSizeClass == .compact {
-                    pageTabs
-                } else {
+                HStack(spacing: 8) {
+                    if verticalSizeClass == .compact { pageTabs }
                     Spacer(minLength: 0)
+                    chordToggle
                 }
             }
 
@@ -1126,6 +1127,23 @@ private struct RemoteComputerKeyboard: View {
         }
     }
 
+    private var chordToggle: some View {
+        Button {
+            chordMode.toggle()
+            if !chordMode { releaseModifiers() }
+        } label: {
+            Text(NSLocalizedString("组合键", comment: ""))
+                .font(.system(size: 14, weight: chordMode ? .semibold : .regular))
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(chordMode ? RemoteKeyboardPalette.specialKey : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(NSLocalizedString("组合键", comment: ""))
+        .accessibilityAddTraits(chordMode ? .isSelected : [])
+    }
+
     private var pageTabs: some View {
         HStack(spacing: 6) {
             ForEach(RemoteComputerKeyboardPage.allCases, id: \.self) { item in
@@ -1153,10 +1171,18 @@ private struct RemoteComputerKeyboard: View {
         feedback.keyPressed()
         switch key.action {
         case let .modifier(keyCode):
-            if activeModifiers.contains(keyCode) {
-                activeModifiers.remove(keyCode)
+            if chordMode {
+                if activeModifiers.contains(keyCode) {
+                    activeModifiers.remove(keyCode)
+                } else {
+                    activeModifiers.insert(keyCode)
+                }
             } else {
-                activeModifiers.insert(keyCode)
+                // Standalone: press and release this key on its own, so triggers
+                // that take a bare modifier still work.
+                session.sendKeyState(keyCode, isDown: true)
+                session.sendKeyState(keyCode, isDown: false)
+                activeModifiers.removeAll()
             }
         case let .stroke(keyCode):
             session.sendKeyChord(keyCode, modifiers: Array(activeModifiers))

@@ -423,3 +423,4 @@
 "已在后台挂起，返回后自动恢复" = "Suspenso em segundo plano. Reconectará ao voltar.";
 "正在恢复连接…" = "Restaurando a conexão…";
 "无法恢复连接，请重新连接。" = "Não foi possível restaurar a conexão. Conecte-se novamente.";
+"组合键" = "Combinação";

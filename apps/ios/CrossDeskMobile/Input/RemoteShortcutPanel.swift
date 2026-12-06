@@ -16,9 +16,8 @@ struct RemoteShortcutPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             RemoteKeyboardToolbar(
-                switchKeyboard: systemKeyboard,
-                more: systemKeyboard,
-                moreAccessibilityLabel: NSLocalizedString("系统键盘", comment: ""),
+                showComputer: systemKeyboard,
+                showSystem: systemKeyboard,
                 dismiss: dismiss
             ) {
                 Text(NSLocalizedString("快捷键", comment: ""))

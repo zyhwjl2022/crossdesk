@@ -329,28 +329,28 @@ private final class RemoteKeyboardHostView: UIView {
 /// Both replacement panels use the same edge controls and layout. Only the
 /// center content changes, so switching panels cannot move the return label.
 struct RemoteKeyboardToolbar<Center: View>: View {
-    let switchKeyboard: () -> Void
-    let more: () -> Void
-    var moreAccessibilityLabel = NSLocalizedString("更多快捷键", comment: "")
+    /// Left and right name a destination each, instead of one button toggling
+    /// between the two keyboards.
+    let showComputer: () -> Void
+    let showSystem: () -> Void
     let dismiss: () -> Void
     var dismissAccessibilityLabel = NSLocalizedString("收起键盘", comment: "")
     @ViewBuilder var center: () -> Center
 
     var body: some View {
         HStack(spacing: 4) {
-            Button(NSLocalizedString("系统键盘", comment: ""), action: switchKeyboard)
+            Button(NSLocalizedString("电脑键盘", comment: ""), action: showComputer)
+                .font(.system(size: 15, weight: .medium))
+                .frame(minWidth: 80, minHeight: 44)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel(NSLocalizedString("切换到电脑键盘", comment: ""))
+            center()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button(NSLocalizedString("系统键盘", comment: ""), action: showSystem)
                 .font(.system(size: 15, weight: .medium))
                 .frame(minWidth: 80, minHeight: 44)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel(NSLocalizedString("切换到系统键盘", comment: ""))
-            center()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button(action: more) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 17))
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel(moreAccessibilityLabel)
             RemoteKeyboardDismissButton(accessibilityLabel: dismissAccessibilityLabel, action: dismiss)
                 .frame(width: 44, height: 44)
         }

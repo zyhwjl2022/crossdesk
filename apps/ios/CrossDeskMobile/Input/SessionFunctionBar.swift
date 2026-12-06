@@ -177,7 +177,9 @@ private struct WheelTrack: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            // 22 pt wide, so any radius past half of that rounds the ends into
+            // a capsule. A small radius keeps it a rectangle with softened corners.
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(Color.white.opacity(0.22))
             Image("FunctionKeyWheel")
                 .resizable()
