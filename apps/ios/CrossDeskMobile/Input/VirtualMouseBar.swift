@@ -8,7 +8,12 @@ struct VirtualMouseLayout {
     let arrowOffset: CGSize
     let pan: CGSize
 
-    init(video: CGRect, controls: CGSize, keyboard: CGRect?, target preferred: CGPoint?, fixedPicture: Bool = false) {
+    init(video: CGRect, controls: CGSize, keyboard: CGRect?, target preferred: CGPoint?,
+         fixedPicture: Bool = false, pictureLocked: Bool = false) {
+        // Once the user has zoomed or panned, the picture belongs to them: the
+        // bar must stop moving it. Without this, dragging the pointer towards an
+        // edge that is off screen shifted the whole view back to that edge.
+        let locked = fixedPicture || pictureLocked
         let size = VirtualMouseBar.size
         let height = VirtualMouseBar.pointerLift + size.height
         let maxX = max(0, controls.width - size.width - 8)
@@ -20,10 +25,10 @@ struct VirtualMouseLayout {
         let lift = VirtualMouseBar.pointerLift
         // In follow mode the arrow and keys move together. A fixed viewport
         // keeps the arrow on its target and only needs room for the keys.
-        let topPadding: CGFloat = fixedPicture ? 0 : lift
+        let topPadding: CGFloat = locked ? 0 : lift
         let maxBarY = max(topPadding, controls.height - size.height - 8)
         let above = projected.y - height
-        let preferredY = fixedPicture && projected.y + lift > maxBarY && above >= 0 ? above : projected.y + lift
+        let preferredY = locked && projected.y + lift > maxBarY && above >= 0 ? above : projected.y + lift
         var barY = min(max(preferredY, topPadding), maxBarY)
         if let keyboard, keyboard.intersects(CGRect(x: x, y: barY - topPadding, width: size.width, height: size.height + topPadding)) {
             barY = keyboard.minY >= size.height + topPadding + 6 ? keyboard.minY - size.height - 6
@@ -31,8 +36,8 @@ struct VirtualMouseLayout {
         }
         center = CGPoint(x: x + size.width / 2, y: barY + size.height / 2)
         let displacement = CGSize(width: x - projected.x, height: barY - lift - projected.y)
-        pan = fixedPicture ? .zero : displacement
-        arrowOffset = fixedPicture ? CGSize(width: -displacement.width, height: -displacement.height) : .zero
+        pan = locked ? .zero : displacement
+        arrowOffset = locked ? CGSize(width: -displacement.width, height: -displacement.height) : .zero
     }
 }
 
