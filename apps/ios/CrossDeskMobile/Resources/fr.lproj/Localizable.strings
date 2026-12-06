@@ -429,3 +429,4 @@
 "忽略被控端版本检查" = "Ignorer la version distante";
 "默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。" = "Activé par défaut. La version distante n'est alors pas vérifiée et aucune invite de mise à jour n'apparaît.";
 "连接超时，请检查网络后重试。" = "Délai de connexion dépassé. Vérifiez le réseau et réessayez.";
+"正在重试连接…" = "Nouvelle tentative de connexion…";

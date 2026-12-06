@@ -15749,6 +15749,20 @@
       "pt-BR": "Tempo de conexão esgotado. Verifique a rede e tente novamente.",
       "tr": "Bağlantı zaman aşımına uğradı. Ağı denetleyip yeniden deneyin.",
       "he": "החיבור פג. בדוק את הרשת ונסה שוב."
+    },
+    "正在重试连接…": {
+      "zh-Hans": "正在重试连接…",
+      "en": "Retrying the connection…",
+      "ru": "Повторная попытка подключения…",
+      "zh-Hant": "正在重試連線…",
+      "ja": "接続を再試行しています…",
+      "ko": "연결을 다시 시도하는 중…",
+      "de": "Verbindung wird erneut versucht…",
+      "fr": "Nouvelle tentative de connexion…",
+      "es": "Reintentando la conexión…",
+      "pt-BR": "Tentando a conexão novamente…",
+      "tr": "Bağlantı yeniden deneniyor…",
+      "he": "מנסה להתחבר שוב…"
     }
   },
   "desktop": {
@@ -17879,7 +17893,8 @@
       "版本检查",
       "忽略被控端版本检查",
       "默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。",
-      "连接超时，请检查网络后重试。"
+      "连接超时，请检查网络后重试。",
+      "正在重试连接…"
     ],
     "harmony": [
       "OpenFEC 告知",

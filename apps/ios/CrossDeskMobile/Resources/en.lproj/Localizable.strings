@@ -429,3 +429,4 @@
 "忽略被控端版本检查" = "Ignore the remote version";
 "默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。" = "On by default. When on, the remote's version is not checked and no upgrade prompt appears.";
 "连接超时，请检查网络后重试。" = "Connection timed out. Check the network and try again.";
+"正在重试连接…" = "Retrying the connection…";
