@@ -18,6 +18,9 @@ struct SessionFunctionBar: View {
 
     private static let rowHeight: CGFloat = 64
     private static let iconSize: CGFloat = 40
+    /// Fixed box both bottom icons are scaled into, so a symbol and a bitmap end
+    /// up the same visual size.
+    private static let iconBox: CGFloat = 24
     private static let iconLiftAboveRow: CGFloat = 40
     /// Both pointer keys are drawn this much closer to the middle than the seam.
     private static let iconInsetTowardsCentre: CGFloat = 10
@@ -94,25 +97,31 @@ struct SessionFunctionBar: View {
                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
-                } else if let asset {
-                    Image(asset)
-                        .resizable()
-                        .renderingMode(.original)
-                        .scaledToFit()
-                        .frame(height: 20)
-                        .shadow(color: .black.opacity(0.6), radius: 2, y: 0.5)
+                // Both kinds are scaled into the same box. A symbol at a given
+                // font size draws far smaller than a bitmap at that height, so
+                // matching font size to height left the two rows looking unlike
+                // each other.
+                Group {
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .resizable()
+                            .scaledToFit()
+                    } else if let asset {
+                        Image(asset)
+                            .resizable()
+                            .renderingMode(.original)
+                            .scaledToFit()
+                    }
                 }
+                .frame(width: Self.iconBox, height: Self.iconBox)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
                 Text(title)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .fixedSize()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
