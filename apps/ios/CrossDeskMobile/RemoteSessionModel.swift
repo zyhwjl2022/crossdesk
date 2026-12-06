@@ -1266,8 +1266,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func resumeVideoAfterForeground() {
         guard videoWasBackgrounded else { return }
-        videoWasBackgrounded = false
+        // Clearing the flag before checking the connection swallowed it: coming
+        // back to the foreground while the session was still suspended dropped the
+        // flag, and the reconnect that followed never asked for a key frame. The
+        // picture then stayed on its last decoded frame.
         guard isConnected, sessionVisible else { return }
+        videoWasBackgrounded = false
 
         cancelVideoRecovery()
         NSLog("CrossDesk resuming foreground video, requesting key frame")
@@ -1797,6 +1801,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             audioPlayer.setEnabled(audioEnabled)
             bridge.setAudioEnabled(audioEnabled)
             AppOrientation.beginSession(autoLandscape: autoLandscape)
+            // A session that was suspended reconnects after the foreground handler
+            // already ran, so the recovery it skipped happens here.
+            resumeVideoAfterForeground()
         case 2: connectionStatus = NSLocalizedString("正在收集 ICE 候选", comment: "")
         case 3: finishConnection(withError: NSLocalizedString("网络连接已中断，请重新连接。", comment: ""))
         case 4:
