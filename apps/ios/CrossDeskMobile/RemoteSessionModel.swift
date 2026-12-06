@@ -409,6 +409,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var isConnecting = false
     @Published private(set) var isConnected = false
     @Published private(set) var sessionVisible = false
+    /// True while a Picture in Picture window is up. The session view must stay
+    /// in the tree then, or its display layer detaches and the window goes black.
+    @Published private(set) var keepsVideoLayerMountedForPictureInPicture = false
     var canStartConnection: Bool { !isConnecting && !isConnected && !sessionVisible }
     @Published private var videoFrame: RemoteVideoFrame?
     @Published private(set) var remoteCursorVisible = true
@@ -538,9 +541,17 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         pictureInPicture.didStart = { [weak self] in
             guard let self, self.isConnected else { return }
-            // The window now carries the picture, so leave the control page and
-            // show the app's home screen. Tapping the window brings it back.
+            // The display layer has to stay mounted or the system window renders
+            // black, so keep the session view alive and show home over it.
+            self.keepsVideoLayerMountedForPictureInPicture = true
             self.sessionVisible = false
+        }
+        pictureInPicture.didStop = { [weak self] in
+            guard let self else { return }
+            self.keepsVideoLayerMountedForPictureInPicture = false
+            // The window is gone; return to the session rather than leave a live
+            // session behind the home screen with nothing showing it.
+            if self.isConnected { self.sessionVisible = true }
         }
         pictureInPicture.playbackChanged = { [weak self] playing in
             guard let self, self.isConnected else { return }

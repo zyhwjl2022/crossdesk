@@ -36,33 +36,47 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var session: RemoteSessionModel
 
-    var body: some View {
-        Group {
-            if session.sessionVisible {
-                RemoteSessionView(session: session)
-                    .transition(.opacity)
-            } else {
-                NavigationStack {
-                    ConnectionHomeView(session: session)
-                        .navigationTitle("")
-                        .navigationBarTitleDisplayMode(.inline)
-                        // Keep inbox and detail in the same value-based stack.
-                        // Mixing an isPresented inbox with a value-based detail
-                        // can reinsert the inbox above the detail on updates.
-                        .navigationDestination(for: HomeDestination.self) { destination in
-                            switch destination {
-                            case .settings:
-                                ServerSettingsView(session: session)
-                            case .announcements:
-                                AnnouncementInboxView(session: session, inbox: session.announcements)
-                            case .announcement(let selection):
-                                AnnouncementDetailView(inbox: session.announcements, selection: selection)
-                            }
-                        }
+    private var homeScreen: some View {
+        NavigationStack {
+            ConnectionHomeView(session: session)
+                .navigationTitle("")
+                .navigationBarTitleDisplayMode(.inline)
+                // Keep inbox and detail in the same value-based stack.
+                // Mixing an isPresented inbox with a value-based detail
+                // can reinsert the inbox above the detail on updates.
+                .navigationDestination(for: HomeDestination.self) { destination in
+                    switch destination {
+                    case .settings:
+                        ServerSettingsView(session: session)
+                    case .announcements:
+                        AnnouncementInboxView(session: session, inbox: session.announcements)
+                    case .announcement(let selection):
+                        AnnouncementDetailView(inbox: session.announcements, selection: selection)
+                    }
                 }
-                .toolbarBackground(Color(.systemGroupedBackground), for: .navigationBar)
-                .toolbarBackground(.visible, for: .navigationBar)
-                .transition(.opacity)
+        }
+        .toolbarBackground(Color(.systemGroupedBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+    }
+
+    var body: some View {
+        ZStack {
+            if session.sessionVisible || session.keepsVideoLayerMountedForPictureInPicture {
+                RemoteSessionView(session: session)
+                    // A Picture in Picture window draws from the session's display
+                    // layer, so the view has to stay fully rendered while a window
+                    // is up; removing it made the window render black. It is
+                    // covered by the home screen instead of being made
+                    // transparent, because a transparent view may stop drawing.
+                    .allowsHitTesting(session.sessionVisible)
+                    .transition(.opacity)
+            }
+            if !session.sessionVisible {
+                homeScreen
+                    // Opaque, so the session view kept alive behind it for PiP
+                    // never shows through.
+                    .background(Color(.systemGroupedBackground))
+                    .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: session.sessionVisible)

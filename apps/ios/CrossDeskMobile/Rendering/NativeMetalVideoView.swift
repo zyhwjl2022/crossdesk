@@ -49,11 +49,14 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
     private var starting = false
     private var paused = false
     private var userRequested = false
+    private var possibilityObservation: NSKeyValueObservation?
+    private var startDeadline: DispatchWorkItem?
     var requestFrame: (() -> Void)?
     var restoreInterface: (() -> Bool)?
     var playbackChanged: ((Bool) -> Void)?
     /// Fired only for a user-requested window, once it is actually on screen.
     var didStart: (() -> Void)?
+    var didStop: (() -> Void)?
     var failed: (() -> Void)?
 
     var isRendering: Bool {
@@ -63,20 +66,11 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
 
     func attach(_ view: SampleBufferVideoView) {
         guard videoView !== view else { return }
-        controller?.stopPictureInPicture()
-        controller?.delegate = nil
+        // No controller is created here. PiP only exists once the user asks for
+        // it from the menu, so nothing can open a window while the app goes to
+        // the background. A stale one from a previous view is dropped.
+        teardownController()
         videoView = view
-        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
-        let source = AVPictureInPictureController.ContentSource(
-            sampleBufferDisplayLayer: view.videoLayer, playbackDelegate: self)
-        let controller = AVPictureInPictureController(contentSource: source)
-        controller.delegate = self
-        controller.requiresLinearPlayback = true
-        // Never promote the session on its own. Entering PiP is a choice made
-        // from the session menu, so leaving the app no longer opens a system
-        // window that shows live-stream chrome for a desktop.
-        controller.canStartPictureInPictureAutomaticallyFromInline = false
-        self.controller = controller
     }
 
     func beginSession() {
@@ -104,6 +98,7 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         controller?.canStartPictureInPictureAutomaticallyFromInline = false
         controller?.stopPictureInPicture()
         controller?.invalidatePlaybackState()
+        teardownController()
         _ = videoView?.display(nil, isActive: false)
     }
 
@@ -119,12 +114,60 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
     /// menu item unconditionally and let this report whether it took.
     @discardableResult
     func start() -> Bool {
-        guard let controller, sessionActive,
-              controller.isPictureInPicturePossible,
-              !controller.isPictureInPictureActive else { return false }
+        guard sessionActive, let view = videoView,
+              !(controller?.isPictureInPictureActive ?? false) else { return false }
+        if controller == nil { makeController(for: view) }
+        guard let controller else { return false }
         userRequested = true
-        controller.startPictureInPicture()
+        if controller.isPictureInPicturePossible {
+            controller.startPictureInPicture()
+            return true
+        }
+        // A controller built a moment ago is not ready yet. Wait for the system
+        // to report it instead of failing the tap.
+        armStartWhenPossible()
         return true
+    }
+
+    private func makeController(for view: SampleBufferVideoView) {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        let source = AVPictureInPictureController.ContentSource(
+            sampleBufferDisplayLayer: view.videoLayer, playbackDelegate: self)
+        let controller = AVPictureInPictureController(contentSource: source)
+        controller.delegate = self
+        controller.requiresLinearPlayback = true
+        controller.canStartPictureInPictureAutomaticallyFromInline = false
+        self.controller = controller
+    }
+
+    private func armStartWhenPossible() {
+        guard let controller else { return }
+        possibilityObservation = controller.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] controller, _ in
+            guard let self, controller.isPictureInPicturePossible, self.userRequested,
+                  !controller.isPictureInPictureActive else { return }
+            self.possibilityObservation = nil
+            self.startDeadline?.cancel()
+            self.startDeadline = nil
+            controller.startPictureInPicture()
+        }
+        startDeadline?.cancel()
+        let deadline = DispatchWorkItem { [weak self] in
+            guard let self, self.controller?.isPictureInPictureActive != true else { return }
+            self.possibilityObservation = nil
+            self.userRequested = false
+            self.failed?()
+        }
+        startDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: deadline)
+    }
+
+    private func teardownController() {
+        possibilityObservation = nil
+        startDeadline?.cancel()
+        startDeadline = nil
+        controller?.delegate = nil
+        if controller?.isPictureInPictureActive == true { controller?.stopPictureInPicture() }
+        controller = nil
     }
 
     /// Some iOS versions still promote an active sample-buffer layer to PiP as
@@ -175,6 +218,10 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         paused = false
         userRequested = false
         playbackChanged?(true)
+        didStop?()
+        // Drop the controller once the window is gone, so a later backgrounding
+        // cannot revive it.
+        DispatchQueue.main.async { [weak self] in self?.teardownController() }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,
