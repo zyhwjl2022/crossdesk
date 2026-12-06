@@ -34,6 +34,10 @@ final class RemoteMouseInput: ObservableObject {
             let bit = 1 << index
             if changed & bit != 0 { emit(index * 2 + (buttons & bit != 0 ? 1 : 2)) }
         }
+        // One place decides the left button state, so the published flag covers
+        // the gesture drag (setGestureLeft), the virtual keys and hardware alike.
+        let held = buttons & 1 != 0
+        if leftHeld != held { leftHeld = held }
     }
 
     func setHardwareButtons(_ mask: Int) {
@@ -94,7 +98,6 @@ final class RemoteMouseInput: ObservableObject {
         aimVirtualPointer()
         let previous = buttons
         if left { virtualLeft = down } else { virtualRight = down }
-        if left { leftHeld = down }
         sendChanges(from: previous)
     }
 
