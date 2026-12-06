@@ -352,9 +352,12 @@ struct RemoteKeyboardModeTabs: View {
             VStack(spacing: 4) {
                 Text(title)
                     .font(.system(size: 15, weight: mode == item ? .semibold : .regular))
-                    .foregroundStyle(mode == item ? Color.accentColor : Color.secondary)
+                    // The NSString side paints .systemBlue; pinning the same
+                    // colour here keeps the two implementations identical even
+                    // if the app accent is ever changed.
+                    .foregroundStyle(mode == item ? Color(uiColor: .systemBlue) : Color.secondary)
                 Rectangle()
-                    .fill(mode == item ? Color.accentColor : .clear)
+                    .fill(mode == item ? Color(uiColor: .systemBlue) : .clear)
                     .frame(height: 2)
             }
             .frame(maxWidth: .infinity)
@@ -443,9 +446,11 @@ private final class RemoteKeyboardTabButton: UIControl {
     override var isHighlighted: Bool { didSet { updateAppearance() } }
 
     private func updateAppearance() {
-        label.textColor = isCurrent ? .tintColor : .secondaryLabel
+        // Not `.tintColor`: the bar sets `tintColor = .label`, so a dynamic tint
+        // resolves to black or white and the current tab never looked blue.
+        label.textColor = isCurrent ? .systemBlue : .secondaryLabel
         label.font = .systemFont(ofSize: 15, weight: isCurrent ? .semibold : .regular)
-        underline.backgroundColor = isCurrent ? .tintColor : .clear
+        underline.backgroundColor = isCurrent ? .systemBlue : .clear
         alpha = isHighlighted ? 0.55 : 1
         accessibilityTraits = isCurrent ? [.button, .selected] : .button
     }
@@ -469,7 +474,6 @@ final class RemoteKeyboardInputBar: UIView {
     init() {
         super.init(frame: .zero)
         backgroundColor = .clear
-        tintColor = .label
         heightConstraint = heightAnchor.constraint(equalToConstant: Self.barHeight)
         heightConstraint.isActive = true
 

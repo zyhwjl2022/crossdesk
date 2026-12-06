@@ -4,6 +4,7 @@ struct RemoteShortcutPanel: View {
     @ObservedObject var store: RemoteShortcutStore
     @ObservedObject var session: RemoteSessionModel
     let systemKeyboard: () -> Void
+    let computerKeyboard: () -> Void
     let dismiss: () -> Void
     let manage: () -> Void
     @State private var category = "common"
@@ -15,7 +16,15 @@ struct RemoteShortcutPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            RemoteKeyboardModeTabs(mode: .shortcuts, select: { _ in systemKeyboard() })
+            RemoteKeyboardModeTabs(mode: .shortcuts) { target in
+                // Each tab has to go where it says; sending every tap to the
+                // system keyboard made 电脑键盘 bounce back to 输入法.
+                switch target {
+                case .system: systemKeyboard()
+                case .computer: computerKeyboard()
+                case .shortcuts: break
+                }
+            }
             VStack(spacing: 4) {
                 Picker(NSLocalizedString("快捷键", comment: ""), selection: $category) {
                     ForEach(Array(groups.enumerated()), id: \.element) { index, group in

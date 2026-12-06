@@ -638,6 +638,7 @@ struct RemoteSessionView: View {
             if keyboardMode == .shortcuts || (waitingForSystemKeyboard && previousKeyboardMode == .shortcuts) {
                 RemoteShortcutPanel(store: shortcutStore, session: session,
                     systemKeyboard: returnToSystemKeyboard,
+                    computerKeyboard: { previousKeyboardMode = .computer; keyboardMode = .computer },
                     dismiss: { keyboardInputVisible = false },
                     manage: {
                         mouseInput.releaseAll()
