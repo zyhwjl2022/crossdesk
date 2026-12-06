@@ -52,6 +52,8 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
     var requestFrame: (() -> Void)?
     var restoreInterface: (() -> Bool)?
     var playbackChanged: ((Bool) -> Void)?
+    /// Fired only for a user-requested window, once it is actually on screen.
+    var didStart: (() -> Void)?
     var failed: (() -> Void)?
 
     var isRendering: Bool {
@@ -149,8 +151,14 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         guard self.controller === controller else { return }
         starting = false
-        if !sessionActive { controller.stopPictureInPicture() }
-        else { requestFrame?() }
+        // The menu item is the only way in. Anything the system opens by itself
+        // is closed here, so leaving the app can never leave a window up.
+        guard sessionActive, userRequested else {
+            controller.stopPictureInPicture()
+            return
+        }
+        requestFrame?()
+        didStart?()
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,
@@ -182,7 +190,13 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
     }
 
     func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
-        sessionActive ? CMTimeRange(start: .zero, duration: .positiveInfinity) : .invalid
+        // An infinite range tells the system this is live, and it then draws the
+        // LIVE badge plus skip controls that cannot mean anything for a desktop.
+        // A finite range drops that chrome in exchange for a progress bar that
+        // cannot seek, which is the trade the user picked.
+        sessionActive
+            ? CMTimeRange(start: .zero, duration: CMTime(seconds: 3600, preferredTimescale: 600))
+            : .invalid
     }
 
     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {

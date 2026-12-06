@@ -20,7 +20,7 @@ struct SessionFunctionBar: View {
     private static let rowHeight: CGFloat = 64
     /// The pointer keys sit this far above the bottom row, which stays on the
     /// bottom edge. 5 row heights, as asked.
-    private static let pointerLift: CGFloat = 160
+    private static let pointerLift: CGFloat = 140
 
     var body: some View {
         VStack(spacing: 0) {

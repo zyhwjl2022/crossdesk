@@ -536,6 +536,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             self.sessionVisible = true
             return true
         }
+        pictureInPicture.didStart = { [weak self] in
+            guard let self, self.isConnected else { return }
+            // The window now carries the picture, so leave the control page and
+            // show the app's home screen. Tapping the window brings it back.
+            self.sessionVisible = false
+        }
         pictureInPicture.playbackChanged = { [weak self] playing in
             guard let self, self.isConnected else { return }
             self.audioPlayer.setEnabled(playing && self.audioEnabled)
