@@ -419,6 +419,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var resumeAttempts = 0
     private var resumeWatchdog: DispatchWorkItem?
     private var connectWatchdog: DispatchWorkItem?
+    private var connectAttempt = 0
     private var pendingSuspend: DispatchWorkItem?
     private var suspendBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     var canStartConnection: Bool { !isConnecting && !isConnected && !sessionVisible }
@@ -833,6 +834,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func connect(password: String, rememberPassword: Bool, saved: Bool = false, replacement: String? = nil) {
         guard canStartConnection else { return }
+        connectAttempt = 0
         guard let target = connectionTarget(remoteID.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
         expectedHostKey = replacement ?? recentConnections.first(where: { $0.id == target })?.boundFingerprint ?? ""
         usingSavedCredential = saved
@@ -894,17 +896,30 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         armConnectWatchdog()
     }
 
+    /// How long each attempt may run before the next one starts. Three attempts:
+    /// a short probe, a slightly longer one, then a patient one before giving up.
+    private static let connectWaitSchedule: [TimeInterval] = [1, 2, 20]
+
     /// A fresh connection has no deadline of its own: if the bridge never reports
-    /// a state, the progress dialog sits on "正在准备连接…" forever. Give every
-    /// attempt a bounded wait so it ends in a retryable error instead.
+    /// a state, the progress dialog sits on "正在准备连接…" forever. Bound each
+    /// attempt and retry on the schedule above, then surface a retryable error.
     private func armConnectWatchdog() {
         connectWatchdog?.cancel()
+        let index = min(connectAttempt, Self.connectWaitSchedule.count - 1)
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isConnecting, !self.isConnected else { return }
-            self.finishConnection(withError: NSLocalizedString("连接超时，请检查网络后重试。", comment: ""))
+            self.connectAttempt += 1
+            guard self.connectAttempt < Self.connectWaitSchedule.count else {
+                self.finishConnection(withError: NSLocalizedString("连接超时，请检查网络后重试。", comment: ""))
+                return
+            }
+            // A stalled attempt can block the next one, so drop it first.
+            self.bridge.disconnect()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.connect() }
         }
         connectWatchdog = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.connectWaitSchedule[index],
+                                      execute: work)
     }
 
     private func cancelConnectWatchdog() {
@@ -991,6 +1006,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetConnection() {
+        connectAttempt = 0
         cancelConnectWatchdog()
         cancelPendingSuspend()
         backgroundSuspended = false
@@ -1032,6 +1048,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func retry() {
+        connectAttempt = 0
         resetRemoteHostInfo()
         cancelVideoRecovery()
         bridge.disconnect()
