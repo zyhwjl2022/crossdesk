@@ -692,6 +692,14 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
             heldDragLastLocation = nil
             return
         }
+        // Set before the relative/absolute split: relative mode returns early, so
+        // a hint written inside the absolute branch never appeared.
+        switch recognizer.state {
+        case .began: setGestureHint(NSLocalizedString("拖动", comment: ""))
+        case .ended, .cancelled, .failed: setGestureHint(nil)
+        default: break
+        }
+
         if controlMode == .relative {
             handleRelativeHeldDrag(recognizer)
             return
@@ -704,7 +712,6 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         case .began:
             guard let point else { return }
             heldDragPoint = point
-            setGestureHint(NSLocalizedString("拖动", comment: ""))
             onMove?(point.0, point.1)
             onLeftDown?(point.0, point.1)
         case .changed:
@@ -828,6 +835,12 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         if twoFingerOwner == .undecided, travelled >= 6 {
             twoFingerOwner = .scroll
             setGestureHint(NSLocalizedString("滚动", comment: ""))
+        }
+        if recognizer.state == .ended || recognizer.state == .cancelled || recognizer.state == .failed {
+            // The pan cancels touches in the view, so touchesEnded never runs for
+            // this gesture; clear here instead.
+            setGestureHint(nil)
+            return
         }
         let deltaX = Int(-translation.x / 12)
         // Only Y is inverted. Upstream negated both axes, which made this
