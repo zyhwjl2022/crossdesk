@@ -54,18 +54,16 @@ final class RemoteMouseInput: ObservableObject {
         lastLocalMoveUptime = ProcessInfo.processInfo.systemUptime
     }
 
-    /// Apply the position the remote reports. On a weak link that echo arrives a
-    /// few hundred milliseconds late, and overwriting the pointer with it made the
-    /// cursor jump back to where it had been. Ignore echoes that follow a local
-    /// move too closely, and ignore them entirely while the virtual pointer is the
-    /// authority.
+    /// The host echoes the cursor position back. Adopting it is wrong whenever the
+    /// controller is the one driving: the echo describes a position the pointer
+    /// already passed through, so after a pause it dragged the pointer back to
+    /// some earlier point on the path (1 → 6 ending up near 5).
+    ///
+    /// The local pointer is authoritative, so the echo is never applied. A host
+    /// that moves its own cursor still shows it in the captured frame.
     @discardableResult
     func applyRemotePosition(x: Float, y: Float) -> Bool {
-        guard virtualPointer == nil else { return false }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastLocalMoveUptime >= Self.remoteEchoGrace else { return false }
-        position(x: x, y: y)
-        return true
+        false
     }
 
     func aimVirtualPointer() {
