@@ -408,6 +408,49 @@ struct RemoteKeyboardDismissButton: UIViewRepresentable {
     }
 }
 
+/// One tab of the keyboard mode bar: a label with a 2 pt underline, both in the
+/// accent colour while it is the current mode.
+private final class RemoteKeyboardTabButton: UIControl {
+    private let label = UILabel()
+    private let underline = UIView()
+
+    var isCurrent = false { didSet { updateAppearance() } }
+
+    init(title: String) {
+        super.init(frame: .zero)
+        label.text = title
+        label.textAlignment = .center
+        label.isUserInteractionEnabled = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        underline.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        addSubview(underline)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2),
+            underline.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            underline.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            underline.bottomAnchor.constraint(equalTo: bottomAnchor),
+            underline.heightAnchor.constraint(equalToConstant: 2)
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isHighlighted: Bool { didSet { updateAppearance() } }
+
+    private func updateAppearance() {
+        label.textColor = isCurrent ? .tintColor : .secondaryLabel
+        label.font = .systemFont(ofSize: 15, weight: isCurrent ? .semibold : .regular)
+        underline.backgroundColor = isCurrent ? .tintColor : .clear
+        alpha = isHighlighted ? 0.55 : 1
+        accessibilityTraits = isCurrent ? [.button, .selected] : .button
+    }
+}
+
 final class RemoteKeyboardInputBar: UIView {
     static let barHeight: CGFloat = 44
     static let keyboardBackground = UIColor { traits in
@@ -417,8 +460,6 @@ final class RemoteKeyboardInputBar: UIView {
     var showShortcuts: (() -> Void)?
     var sendShortcut: ((RemoteShortcut) -> Void)?
     var dismiss: (() -> Void)?
-    private let shortcutRow = UIStackView()
-    private var shortcuts: [RemoteShortcut] = []
     private let statusLabel = UILabel()
     private let row = UIStackView()
     private var status = ""
@@ -432,46 +473,29 @@ final class RemoteKeyboardInputBar: UIView {
         heightConstraint = heightAnchor.constraint(equalToConstant: Self.barHeight)
         heightConstraint.isActive = true
 
-        let computerButton = UIButton(type: .system)
-        computerButton.setTitle(NSLocalizedString("电脑键盘", comment: ""), for: .normal)
-        computerButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        computerButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        computerButton.accessibilityLabel = NSLocalizedString("切换到电脑键盘", comment: "")
-        computerButton.addTarget(self, action: #selector(switchToComputer), for: .touchUpInside)
+        // Only three destinations, matching the SwiftUI bar: the current one is
+        // marked with the accent colour and an underline.
+        let systemTab = RemoteKeyboardTabButton(title: NSLocalizedString("输入法", comment: ""))
+        systemTab.accessibilityLabel = NSLocalizedString("输入法", comment: "")
+        systemTab.isCurrent = true
+        systemTab.addTarget(self, action: #selector(currentMode), for: .touchUpInside)
 
-        let dismissButton = RemoteKeyboardDismissButton.makeButton()
-        dismissButton.accessibilityLabel = NSLocalizedString("收起系统键盘", comment: "")
-        dismissButton.addTarget(self, action: #selector(hideKeyboard), for: .touchUpInside)
+        let shortcutsTab = RemoteKeyboardTabButton(title: NSLocalizedString("快捷键", comment: ""))
+        shortcutsTab.accessibilityLabel = NSLocalizedString("快捷键", comment: "")
+        shortcutsTab.addTarget(self, action: #selector(openShortcuts), for: .touchUpInside)
 
-        let moreButton = UIButton(type: .system)
-        moreButton.setImage(UIImage(systemName: "ellipsis"), for: .normal)
-        moreButton.accessibilityLabel = NSLocalizedString("更多快捷键", comment: "")
-        moreButton.addTarget(self, action: #selector(openShortcuts), for: .touchUpInside)
-        let scroll = UIScrollView()
-        scroll.showsHorizontalScrollIndicator = false
-        shortcutRow.axis = .horizontal
-        shortcutRow.spacing = 2
-        shortcutRow.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(shortcutRow)
-        NSLayoutConstraint.activate([
-            shortcutRow.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            shortcutRow.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            shortcutRow.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            shortcutRow.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            shortcutRow.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
-            moreButton.widthAnchor.constraint(equalToConstant: 44)
-        ])
+        let computerTab = RemoteKeyboardTabButton(title: NSLocalizedString("电脑键盘", comment: ""))
+        computerTab.accessibilityLabel = NSLocalizedString("切换到电脑键盘", comment: "")
+        computerTab.addTarget(self, action: #selector(switchToComputer), for: .touchUpInside)
 
         row.axis = .horizontal
         row.alignment = .fill
-        row.spacing = 4
-        for item in [computerButton, scroll, moreButton, dismissButton] { row.addArrangedSubview(item) }
+        row.distribution = .fillEqually
+        row.spacing = 0
+        for item in [systemTab, shortcutsTab, computerTab] { row.addArrangedSubview(item) }
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
-            // Keep the minimum touch width while allowing longer translations.
-            computerButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
-            dismissButton.widthAnchor.constraint(equalToConstant: RemoteKeyboardDismissButton.sideLength),
             row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
             row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -4),
             row.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -499,23 +523,10 @@ final class RemoteKeyboardInputBar: UIView {
         setNeedsLayout()
     }
 
-    func setShortcuts(_ items: [RemoteShortcut]) {
-        guard items != shortcuts else { return }
-        shortcuts = items
-        for child in shortcutRow.arrangedSubviews { shortcutRow.removeArrangedSubview(child); child.removeFromSuperview() }
-        for item in items {
-            let button = UIButton(type: .system)
-            button.setTitle(item.title, for: .normal)
-            button.titleLabel?.font = .systemFont(ofSize: 13)
-            button.accessibilityLabel = item.title + ", " + item.chord
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            button.addAction(UIAction { [weak self] _ in
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                self?.sendShortcut?(item)
-            }, for: .touchUpInside)
-            shortcutRow.addArrangedSubview(button)
-        }
-    }
+    /// The bar is the mode bar now; the pinned shortcuts no longer live here.
+    func setShortcuts(_ items: [RemoteShortcut]) {}
+
+    @objc private func currentMode() {}
 
     override func layoutSubviews() {
         super.layoutSubviews()
