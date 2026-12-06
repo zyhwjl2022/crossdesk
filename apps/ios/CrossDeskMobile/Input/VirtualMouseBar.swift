@@ -35,9 +35,14 @@ struct VirtualMouseLayout {
                 : min(maxBarY, keyboard.maxY + 6 + topPadding)
         }
         center = CGPoint(x: x + size.width / 2, y: barY + size.height / 2)
+        // The picture never moves to make room for the bar. Whatever the bar or
+        // its arrow has to give up, it gives up itself: `pan` was the reason a
+        // pointer near an edge dragged the whole view back to that edge, and it
+        // cannot be made conditional on a viewport flag without leaving cases
+        // where the viewport has not published yet.
         let displacement = CGSize(width: x - projected.x, height: barY - lift - projected.y)
-        pan = locked ? .zero : displacement
-        arrowOffset = locked ? CGSize(width: -displacement.width, height: -displacement.height) : .zero
+        pan = .zero
+        arrowOffset = CGSize(width: -displacement.width, height: -displacement.height)
     }
 }
 
