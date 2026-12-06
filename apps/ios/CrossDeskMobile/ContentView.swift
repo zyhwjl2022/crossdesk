@@ -674,6 +674,15 @@ private struct ConnectionHomeView: View {
 
     private var connectionProgressOverlay: some View {
         VStack(spacing: 0) {
+            // The home screen's signalling status, kept visible here too so the
+            // page does not look like it lost the connection state.
+            HStack(spacing: 0) {
+                signalStatusBadge
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+
             VStack(spacing: 16) {
                 ProgressView()
                     .controlSize(.large)
@@ -689,7 +698,7 @@ private struct ConnectionHomeView: View {
                     .frame(minHeight: 40)
             }
             .padding(.horizontal, 32)
-            .padding(.top, 150)
+            .padding(.top, 110)
 
             Spacer(minLength: 0)
 
