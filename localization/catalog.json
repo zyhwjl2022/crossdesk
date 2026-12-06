@@ -15595,6 +15595,20 @@
       "pt-BR": "Restaurando a conexão…",
       "tr": "Bağlantı geri yükleniyor…",
       "he": "משחזר את החיבור…"
+    },
+    "无法恢复连接，请重新连接。": {
+      "zh-Hans": "无法恢复连接，请重新连接。",
+      "en": "Could not restore the connection. Please connect again.",
+      "ru": "Не удалось восстановить подключение. Подключитесь снова.",
+      "zh-Hant": "無法恢復連線，請重新連線。",
+      "ja": "接続を復元できませんでした。もう一度接続してください。",
+      "ko": "연결을 복원하지 못했습니다. 다시 연결하세요.",
+      "de": "Verbindung konnte nicht wiederhergestellt werden. Bitte erneut verbinden.",
+      "fr": "Impossible de rétablir la connexion. Reconnectez-vous.",
+      "es": "No se pudo restaurar la conexión. Vuelve a conectarte.",
+      "pt-BR": "Não foi possível restaurar a conexão. Conecte-se novamente.",
+      "tr": "Bağlantı geri yüklenemedi. Lütfen yeniden bağlanın.",
+      "he": "לא ניתן היה לשחזר את החיבור. התחבר שוב."
     }
   },
   "desktop": {
@@ -17710,7 +17724,8 @@
       "滚轮",
       "小窗模式",
       "已在后台挂起，返回后自动恢复",
-      "正在恢复连接…"
+      "正在恢复连接…",
+      "无法恢复连接，请重新连接。"
     ],
     "harmony": [
       "OpenFEC 告知",

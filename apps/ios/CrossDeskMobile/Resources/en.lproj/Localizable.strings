@@ -422,3 +422,4 @@
 "小窗模式" = "Picture in Picture";
 "已在后台挂起，返回后自动恢复" = "Suspended in the background. Reconnecting when you return.";
 "正在恢复连接…" = "Restoring the connection…";
+"无法恢复连接，请重新连接。" = "Could not restore the connection. Please connect again.";

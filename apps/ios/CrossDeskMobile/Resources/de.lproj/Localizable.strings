@@ -422,3 +422,4 @@
 "小窗模式" = "Bild-in-Bild";
 "已在后台挂起，返回后自动恢复" = "Im Hintergrund angehalten. Beim Zurückkehren wird automatisch neu verbunden.";
 "正在恢复连接…" = "Verbindung wird wiederhergestellt…";
+"无法恢复连接，请重新连接。" = "Verbindung konnte nicht wiederhergestellt werden. Bitte erneut verbinden.";

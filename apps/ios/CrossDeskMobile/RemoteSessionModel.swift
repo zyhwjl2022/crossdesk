@@ -415,6 +415,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     /// The peer was closed on purpose while the app was in the background; the
     /// close callbacks must not be reported as a failure.
     private var backgroundSuspended = false
+    private var resumingFromBackground = false
+    private var resumeAttempts = 0
+    private var resumeWatchdog: DispatchWorkItem?
     var canStartConnection: Bool { !isConnecting && !isConnected && !sessionVisible }
     @Published private var videoFrame: RemoteVideoFrame?
     @Published private(set) var remoteCursorVisible = true
@@ -621,11 +624,42 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resumeConnectionAfterBackground() {
-        guard backgroundSuspended else { return }
-        backgroundSuspended = false
+        guard backgroundSuspended, !resumingFromBackground else { return }
+        resumingFromBackground = true
         connectionStatus = NSLocalizedString("正在恢复连接…", comment: "")
-        // Reuses the id, password and host key this session started with.
-        retry()
+        // The peer's close callbacks can land after a new attempt starts and tear
+        // it down, which is what left the session stuck on "connecting". Give
+        // them a moment while they are still filtered, then reconnect.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self else { return }
+            self.backgroundSuspended = false
+            self.resumeAttempts = 0
+            self.attemptResume()
+        }
+    }
+
+    private func attemptResume() {
+        guard resumingFromBackground else { return }
+        resumeAttempts += 1
+        resetRemoteHostInfo()
+        cancelVideoRecovery()
+        // connect(), not retry(): the peer was already closed when we suspended,
+        // and a second disconnect here races with the one still in flight.
+        connect()
+        resumeWatchdog?.cancel()
+        let watchdog = DispatchWorkItem { [weak self] in
+            guard let self, self.resumingFromBackground, !self.isConnected else { return }
+            guard self.resumeAttempts < 3 else {
+                self.resumingFromBackground = false
+                self.finishConnection(withError: NSLocalizedString("无法恢复连接，请重新连接。", comment: ""))
+                return
+            }
+            // Tear the half-open attempt down before trying again.
+            self.bridge.disconnect()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.attemptResume() }
+        }
+        resumeWatchdog = watchdog
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: watchdog)
     }
 
     func showPrivacyNotice() {
@@ -896,6 +930,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     private func resetConnection() {
         backgroundSuspended = false
+        resumingFromBackground = false
+        resumeWatchdog?.cancel()
+        resumeWatchdog = nil
         pictureInPicture.endSession()
         clipboardStatus = ""
         controlStatus = ""
@@ -1616,6 +1653,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         switch state.rawValue {
         case 0: connectionStatus = NSLocalizedString("正在建立远程连接", comment: "")
         case 1:
+            resumingFromBackground = false
+            resumeWatchdog?.cancel()
+            resumeWatchdog = nil
             verifiedHostKey = detail
             connectionStatus = NSLocalizedString("已连接", comment: "")
             startPrivacyMonitoring()

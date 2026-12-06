@@ -422,3 +422,4 @@
 "小窗模式" = "Image dans l'image";
 "已在后台挂起，返回后自动恢复" = "Suspendu en arrière-plan. Reconnexion automatique à votre retour.";
 "正在恢复连接…" = "Rétablissement de la connexion…";
+"无法恢复连接，请重新连接。" = "Impossible de rétablir la connexion. Reconnectez-vous.";
