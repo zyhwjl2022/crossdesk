@@ -328,38 +328,43 @@ private final class RemoteKeyboardHostView: UIView {
 
 /// Both replacement panels use the same edge controls and layout. Only the
 /// center content changes, so switching panels cannot move the return label.
-struct RemoteKeyboardToolbar<Center: View>: View {
-    /// Left and right name a destination each, instead of one button toggling
-    /// between the two keyboards.
-    let showComputer: () -> Void
-    let showSystem: () -> Void
-    let dismiss: () -> Void
-    var dismissAccessibilityLabel = NSLocalizedString("收起键盘", comment: "")
-    @ViewBuilder var center: () -> Center
+/// The one mode bar the on-screen keyboards share: three destinations, the
+/// current one in the accent colour with an underline beneath it.
+struct RemoteKeyboardModeTabs: View {
+    enum Mode { case system, shortcuts, computer }
+
+    let mode: Mode
+    let select: (Mode) -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
-            Button(NSLocalizedString("电脑键盘", comment: ""), action: showComputer)
-                .font(.system(size: 15, weight: .medium))
-                .frame(minWidth: 80, minHeight: 44)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel(NSLocalizedString("切换到电脑键盘", comment: ""))
-            center()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button(NSLocalizedString("系统键盘", comment: ""), action: showSystem)
-                .font(.system(size: 15, weight: .medium))
-                .frame(minWidth: 80, minHeight: 44)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel(NSLocalizedString("切换到系统键盘", comment: ""))
-            RemoteKeyboardDismissButton(accessibilityLabel: dismissAccessibilityLabel, action: dismiss)
-                .frame(width: 44, height: 44)
+        HStack(spacing: 0) {
+            tab(.system, NSLocalizedString("输入法", comment: ""))
+            tab(.shortcuts, NSLocalizedString("快捷键", comment: ""))
+            tab(.computer, NSLocalizedString("电脑键盘", comment: ""))
         }
+        .frame(height: 40)
         .padding(.horizontal, 4)
-        .frame(height: 44)
-        .foregroundStyle(Color(uiColor: .label))
         .buttonStyle(.plain)
     }
+
+    private func tab(_ item: Mode, _ title: String) -> some View {
+        Button { select(item) } label: {
+            VStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 15, weight: mode == item ? .semibold : .regular))
+                    .foregroundStyle(mode == item ? Color.accentColor : Color.secondary)
+                Rectangle()
+                    .fill(mode == item ? Color.accentColor : .clear)
+                    .frame(height: 2)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(mode == item ? .isSelected : [])
+    }
 }
+
 
 /// Use the same UIKit symbol layout in both the native and SwiftUI toolbars.
 /// Matching font sizes alone still gives their symbols different baselines.

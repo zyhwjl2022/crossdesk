@@ -15623,6 +15623,20 @@
       "pt-BR": "Combinação",
       "tr": "Kombinasyon",
       "he": "צירוף מקשים"
+    },
+    "输入法": {
+      "zh-Hans": "输入法",
+      "en": "Keyboard",
+      "ru": "Клавиатура",
+      "zh-Hant": "輸入法",
+      "ja": "入力",
+      "ko": "입력기",
+      "de": "Tastatur",
+      "fr": "Clavier",
+      "es": "Teclado",
+      "pt-BR": "Teclado",
+      "tr": "Klavye",
+      "he": "מקלדת"
     }
   },
   "desktop": {
@@ -17740,7 +17754,8 @@
       "已在后台挂起，返回后自动恢复",
       "正在恢复连接…",
       "无法恢复连接，请重新连接。",
-      "组合键"
+      "组合键",
+      "输入法"
     ],
     "harmony": [
       "OpenFEC 告知",

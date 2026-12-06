@@ -15,14 +15,7 @@ struct RemoteShortcutPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            RemoteKeyboardToolbar(
-                showComputer: systemKeyboard,
-                showSystem: systemKeyboard,
-                dismiss: dismiss
-            ) {
-                Text(NSLocalizedString("快捷键", comment: ""))
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
+            RemoteKeyboardModeTabs(mode: .shortcuts, select: { _ in systemKeyboard() })
             VStack(spacing: 4) {
                 Picker(NSLocalizedString("快捷键", comment: ""), selection: $category) {
                     ForEach(Array(groups.enumerated()), id: \.element) { index, group in

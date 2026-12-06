@@ -1044,32 +1044,29 @@ private struct RemoteComputerKeyboard: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            RemoteKeyboardToolbar(
-                // This is the computer keyboard already; the left key only names it.
-                showComputer: {},
-                showSystem: {
+            RemoteKeyboardModeTabs(mode: .computer) { target in
+                switch target {
+                case .system:
                     feedback.keyPressed()
                     releaseModifiers()
                     switchKeyboard()
-                },
-                dismiss: {
-                    feedback.keyPressed()
+                case .shortcuts:
                     releaseModifiers()
-                    dismiss()
-                },
-                dismissAccessibilityLabel: NSLocalizedString("收起电脑键盘", comment: "")
-            ) {
-                HStack(spacing: 8) {
-                    if verticalSizeClass == .compact { pageTabs }
-                    Spacer(minLength: 0)
-                    chordToggle
+                    showShortcuts()
+                case .computer:
+                    break
                 }
             }
 
-            if verticalSizeClass != .compact {
+            // The chord switch belongs to the computer keyboard alone, so it sits
+            // with the page tabs rather than in the shared mode bar.
+            HStack(spacing: 6) {
                 pageTabs
-                    .padding(.horizontal, RemoteKeyboardMetrics.panelPadding)
+                Spacer(minLength: 0)
+                chordToggle
             }
+            .padding(.horizontal, RemoteKeyboardMetrics.panelPadding)
+            .frame(height: 36)
 
             GeometryReader { proxy in
                 // Anchor both bottom rows to the input page's dimensions so
