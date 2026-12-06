@@ -20,7 +20,7 @@ struct SessionFunctionBar: View {
     private static let iconSize: CGFloat = 40
     /// Fixed box both bottom icons are scaled into, so a symbol and a bitmap end
     /// up the same visual size.
-    private static let iconBox: CGFloat = 24
+    private static let iconBox: CGFloat = 22
     private static let iconLiftAboveRow: CGFloat = 40
     /// Both pointer keys are drawn this much closer to the middle than the seam.
     private static let iconInsetTowardsCentre: CGFloat = 10
@@ -113,7 +113,11 @@ struct SessionFunctionBar: View {
                             .scaledToFit()
                     }
                 }
-                .frame(width: Self.iconBox, height: Self.iconBox)
+                // Normalise by height, not by bounding box: the keyboard is
+                // wider than it is tall while the document symbols are not, so a
+                // square box still left them looking unlike each other.
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.iconBox)
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
                 Text(title)
