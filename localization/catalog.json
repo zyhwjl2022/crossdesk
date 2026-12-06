@@ -15735,6 +15735,20 @@
       "pt-BR": "Dispositivo de reprodução neste host que recebe o microfone do controlador. Requer um cabo de áudio virtual (VB-CABLE etc.).",
       "tr": "Bu ana bilgisayarda denetleyicinin mikrofonunu alan oynatma aygıtı. Sanal bir ses kablosu (VB-CABLE vb.) gerekir.",
       "he": "התקן השמעה במחשב המארח שקולט את המיקרופון של מחשב השליטה. נדרש כבל שמע וירטואלי (VB-CABLE וכדומה)."
+    },
+    "连接超时，请检查网络后重试。": {
+      "zh-Hans": "连接超时，请检查网络后重试。",
+      "en": "Connection timed out. Check the network and try again.",
+      "ru": "Время ожидания истекло. Проверьте сеть и повторите.",
+      "zh-Hant": "連線逾時，請檢查網路後重試。",
+      "ja": "接続がタイムアウトしました。ネットワークを確認して再試行してください。",
+      "ko": "연결 시간이 초과되었습니다. 네트워크를 확인하고 다시 시도하세요.",
+      "de": "Zeitüberschreitung. Prüfen Sie das Netzwerk und versuchen Sie es erneut.",
+      "fr": "Délai de connexion dépassé. Vérifiez le réseau et réessayez.",
+      "es": "Se agotó el tiempo de conexión. Comprueba la red y reinténtalo.",
+      "pt-BR": "Tempo de conexão esgotado. Verifique a rede e tente novamente.",
+      "tr": "Bağlantı zaman aşımına uğradı. Ağı denetleyip yeniden deneyin.",
+      "he": "החיבור פג. בדוק את הרשת ונסה שוב."
     }
   },
   "desktop": {
@@ -17864,7 +17878,8 @@
       "输入法",
       "版本检查",
       "忽略被控端版本检查",
-      "默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。"
+      "默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。",
+      "连接超时，请检查网络后重试。"
     ],
     "harmony": [
       "OpenFEC 告知",

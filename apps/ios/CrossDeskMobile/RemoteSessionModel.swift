@@ -418,6 +418,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var resumingFromBackground = false
     private var resumeAttempts = 0
     private var resumeWatchdog: DispatchWorkItem?
+    private var connectWatchdog: DispatchWorkItem?
     private var pendingSuspend: DispatchWorkItem?
     private var suspendBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     var canStartConnection: Bool { !isConnecting && !isConnected && !sessionVisible }
@@ -890,6 +891,25 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         connectionStatus = NSLocalizedString("正在准备连接…", comment: "")
         bridge.connect(toRemoteID: identifier, password: password, expectedKey: expectedHostKey, saved: usingSavedCredential,
                        displayResolutions: RemoteDisplayResolutionStore.message(key: resolutionPreferenceKey))
+        armConnectWatchdog()
+    }
+
+    /// A fresh connection has no deadline of its own: if the bridge never reports
+    /// a state, the progress dialog sits on "正在准备连接…" forever. Give every
+    /// attempt a bounded wait so it ends in a retryable error instead.
+    private func armConnectWatchdog() {
+        connectWatchdog?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isConnecting, !self.isConnected else { return }
+            self.finishConnection(withError: NSLocalizedString("连接超时，请检查网络后重试。", comment: ""))
+        }
+        connectWatchdog = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+    }
+
+    private func cancelConnectWatchdog() {
+        connectWatchdog?.cancel()
+        connectWatchdog = nil
     }
 
     private func beginPresenceProbe(_ identifier: String) {
@@ -971,6 +991,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetConnection() {
+        cancelConnectWatchdog()
         cancelPendingSuspend()
         backgroundSuspended = false
         resumingFromBackground = false
@@ -1697,6 +1718,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         switch state.rawValue {
         case 0: connectionStatus = NSLocalizedString("正在建立远程连接", comment: "")
         case 1:
+            cancelConnectWatchdog()
             resumingFromBackground = false
             resumeWatchdog?.cancel()
             resumeWatchdog = nil

@@ -428,3 +428,4 @@
 "版本检查" = "Comprobación de versión";
 "忽略被控端版本检查" = "Ignorar la versión remota";
 "默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。" = "Activado por defecto. No se comprueba la versión remota ni aparece ningún aviso de actualización.";
+"连接超时，请检查网络后重试。" = "Se agotó el tiempo de conexión. Comprueba la red y reinténtalo.";
