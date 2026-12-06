@@ -893,29 +893,22 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         connectionStatus = NSLocalizedString("正在准备连接…", comment: "")
         bridge.connect(toRemoteID: identifier, password: password, expectedKey: expectedHostKey, saved: usingSavedCredential,
                        displayResolutions: RemoteDisplayResolutionStore.message(key: resolutionPreferenceKey))
-        armConnectWatchdog(stage: 0)
+        armConnectWatchdog()
     }
 
-    /// How long a stage may go without the bridge reporting anything. A single
-    /// deadline from the start was wrong: the handshake normally walks
-    /// connecting -> gathering -> connected, and ICE gathering alone can take
-    /// seconds, so a short flat timeout aborted healthy connections.
-    private static let connectStageBudgets: [TimeInterval] = [
-        6,   // no state yet after bridge.connect
-        10,  // Connecting: signalling is up, the peer link is being built
-        20,  // Gathering: ICE candidates still arriving
-    ]
-    private static let connectAttemptLimit = 3
+    /// Only the window before the bridge reports its first state is bounded. That
+    /// is the state that used to hang forever: "正在准备连接…" is written locally and
+    /// nothing else moves it. Once the bridge has spoken, the handshake is visibly
+    /// progressing and is left alone — aborting it was killing healthy connections.
+    private static let connectProbeSchedule: [TimeInterval] = [1, 2, 20]
 
-    /// `stage` indexes `connectStageBudgets`; every bridge state re-arms with the
-    /// budget for the stage it moved into.
-    private func armConnectWatchdog(stage: Int) {
+    private func armConnectWatchdog() {
         connectWatchdog?.cancel()
-        let index = min(max(stage, 0), Self.connectStageBudgets.count - 1)
+        let index = min(connectAttempt, Self.connectProbeSchedule.count - 1)
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isConnecting, !self.isConnected else { return }
             self.connectAttempt += 1
-            guard self.connectAttempt < Self.connectAttemptLimit else {
+            guard self.connectAttempt < Self.connectProbeSchedule.count else {
                 self.finishConnection(withError: NSLocalizedString("连接超时，请检查网络后重试。", comment: ""))
                 return
             }
@@ -925,7 +918,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             self.connectionStatus = NSLocalizedString("正在重试连接…", comment: "")
         }
         connectWatchdog = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.connectStageBudgets[index],
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.connectProbeSchedule[index],
                                       execute: work)
     }
 
@@ -1738,13 +1731,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         if !isConnected {
             cancelVideoRecovery()
         }
-        // Any reported state is progress: restart the clock for the stage we are
-        // in instead of letting a start-time deadline kill a healthy handshake.
-        switch state.rawValue {
-        case 0: armConnectWatchdog(stage: 1)
-        case 2: armConnectWatchdog(stage: 2)
-        default: break
-        }
+        // The bridge has spoken, so the "preparing" window is over: stop timing and
+        // let the rest of the handshake take as long as it needs.
+        cancelConnectWatchdog()
+        connectAttempt = 0
         isConnecting = [0, 2].contains(state.rawValue)
         switch state.rawValue {
         case 0: connectionStatus = NSLocalizedString("正在建立远程连接", comment: "")
