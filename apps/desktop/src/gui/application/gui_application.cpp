@@ -1869,8 +1869,8 @@ void GuiApplication::SyncMicrophoneDeviceOptions(bool gallery_window) {
     microphone_device_choices_.push_back(configured);
     options.emplace_back(configured);
   }
-  window.set_microphone_device_index(selected);
-  window.set_microphone_device_options(
+  window->set_microphone_device_index(selected);
+  window->set_microphone_device_options(
       std::make_shared<slint::VectorModel<slint::SharedString>>(options));
 }
 
