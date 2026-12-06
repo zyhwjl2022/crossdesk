@@ -37,11 +37,15 @@ struct SessionFunctionBar: View {
             let dockTop = height - Self.rowHeight
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 0) {
-                    textKey(NSLocalizedString("复制", comment: ""), action: copy)
-                    seam
-                    textKey(NSLocalizedString("粘贴", comment: ""), action: paste)
-                    seam
-                    textKey(NSLocalizedString("键盘", comment: ""), action: showKeyboard)
+                    // The UU APK has no copy or paste icon, so those two use SF
+                    // Symbols; the keyboard one comes from that APK. No dividers
+                    // between the keys.
+                    bottomKey(NSLocalizedString("复制", comment: ""),
+                              systemImage: "doc.on.doc", action: copy)
+                    bottomKey(NSLocalizedString("粘贴", comment: ""),
+                              systemImage: "doc.on.clipboard", action: paste)
+                    bottomKey(NSLocalizedString("键盘", comment: ""),
+                              asset: "FunctionKeyKeyboard", action: showKeyboard)
                 }
                 .frame(width: width, height: Self.rowHeight)
                 .position(x: width / 2, y: dockTop + Self.rowHeight / 2)
@@ -70,10 +74,6 @@ struct SessionFunctionBar: View {
         .environment(\.layoutDirection, .leftToRight)
     }
 
-    private var seam: some View {
-        Rectangle().fill(Color.white.opacity(0.22)).frame(width: 0.5)
-    }
-
     private func iconKey(_ asset: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(asset)
@@ -88,16 +88,34 @@ struct SessionFunctionBar: View {
         .accessibilityLabel(label)
     }
 
-    private func textKey(_ title: String, action: @escaping () -> Void) -> some View {
+    private func bottomKey(_ title: String,
+                           systemImage: String? = nil,
+                           asset: String? = nil,
+                           action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.75), radius: 2, y: 0.5)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
+            VStack(spacing: 3) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
+                } else if let asset {
+                    Image(asset)
+                        .resizable()
+                        .renderingMode(.original)
+                        .scaledToFit()
+                        .frame(height: 20)
+                        .shadow(color: .black.opacity(0.6), radius: 2, y: 0.5)
+                }
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
