@@ -15791,6 +15791,48 @@
       "pt-BR": "Arrastar",
       "tr": "Sürükle",
       "he": "גרירה"
+    },
+    "外观": {
+      "zh-Hans": "外观",
+      "en": "Appearance",
+      "ru": "Оформление",
+      "zh-Hant": "外觀",
+      "ja": "外観",
+      "ko": "화면 모드",
+      "de": "Darstellung",
+      "fr": "Apparence",
+      "es": "Apariencia",
+      "pt-BR": "Aparência",
+      "tr": "Görünüm",
+      "he": "מראה"
+    },
+    "白色": {
+      "zh-Hans": "白色",
+      "en": "Light",
+      "ru": "Светлое",
+      "zh-Hant": "白色",
+      "ja": "ライト",
+      "ko": "라이트",
+      "de": "Hell",
+      "fr": "Clair",
+      "es": "Claro",
+      "pt-BR": "Claro",
+      "tr": "Açık",
+      "he": "בהיר"
+    },
+    "黑色": {
+      "zh-Hans": "黑色",
+      "en": "Dark",
+      "ru": "Тёмное",
+      "zh-Hant": "黑色",
+      "ja": "ダーク",
+      "ko": "다크",
+      "de": "Dunkel",
+      "fr": "Sombre",
+      "es": "Oscuro",
+      "pt-BR": "Escuro",
+      "tr": "Koyu",
+      "he": "כהה"
     }
   },
   "desktop": {
@@ -17924,7 +17966,10 @@
       "连接超时，请检查网络后重试。",
       "正在重试连接…",
       "滚动",
-      "拖动"
+      "拖动",
+      "外观",
+      "白色",
+      "黑色"
     ],
     "harmony": [
       "OpenFEC 告知",

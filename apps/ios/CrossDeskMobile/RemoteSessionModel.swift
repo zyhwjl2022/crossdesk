@@ -333,6 +333,19 @@ struct SignalServerConfiguration: Equatable {
     }
 }
 
+/// Follow the device, or force one appearance.
+enum RemoteAppearance: String, CaseIterable {
+    case system, light, dark
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "白色"
+        case .dark: return "黑色"
+        }
+    }
+}
+
 final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDelegate {
     private let privacyPreferences = PrivacyPreferences()
     @Published private(set) var hasNetworkConsent = PrivacyPreferences().hasNetworkConsent
@@ -426,6 +439,13 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private var videoFrame: RemoteVideoFrame?
     @Published private(set) var remoteCursorVisible = true
     @Published private(set) var remoteCursorShape = 0
+    /// Chosen appearance for the whole app, persisted. Default follows the device.
+    @Published var appearance: RemoteAppearance = RemoteAppearance(
+        rawValue: UserDefaults.standard.string(forKey: "appearance") ?? ""
+    ) ?? .system {
+        didSet { UserDefaults.standard.set(appearance.rawValue, forKey: "appearance") }
+    }
+
     /// Off by default? No: on by default, so a fork build is not nagged about the
     /// remote running an older version.
     @Published var ignoresRemoteVersionCheck: Bool = {

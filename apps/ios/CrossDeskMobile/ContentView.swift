@@ -59,6 +59,17 @@ struct ContentView: View {
         .toolbarBackground(.visible, for: .navigationBar)
     }
 
+    /// The chosen appearance wins everywhere. With "follow system" the session
+    /// keeps its dark chrome, since that page is designed for it, while the rest
+    /// of the app follows the device.
+    private var preferredColorScheme: ColorScheme? {
+        switch session.appearance {
+        case .light: return .light
+        case .dark: return .dark
+        case .system: return session.sessionVisible ? .dark : nil
+        }
+    }
+
     var body: some View {
         ZStack {
             if session.sessionVisible || session.keepsVideoLayerMountedForPictureInPicture {
@@ -81,7 +92,7 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: session.sessionVisible)
         .environmentObject(session.appUpdates)
-        .preferredColorScheme(session.sessionVisible ? .dark : .light)
+        .preferredColorScheme(preferredColorScheme)
         .sheet(isPresented: Binding(
             get: { session.privacyNoticeVisible },
             set: { if !$0 { session.dismissPrivacyNotice() } }
@@ -655,60 +666,43 @@ private struct ConnectionHomeView: View {
     }
 
     private var connectionProgressOverlay: some View {
-        ZStack {
-            Color.clear
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { }
-
-            VStack(spacing: 0) {
-                VStack(spacing: 14) {
-                    ProgressView()
-                        .controlSize(.large)
-                        .tint(connectionAccent)
-
-                    VStack(spacing: 6) {
-                        Text(NSLocalizedString("正在连接", comment: ""))
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Text(session.connectionStatus)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .frame(minHeight: 36)
-                    }
-                }
-                .padding(.horizontal, 26)
-                .padding(.top, 24)
-                .padding(.bottom, 20)
-
-                Divider()
-
-                Button(role: .cancel, action: session.disconnect) {
-                    Text(NSLocalizedString("取消连接", comment: ""))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.red)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 46)
-                        // A plain button only takes taps on its drawn content, so
-                        // the empty ends of this row were not pressable. Make the
-                        // whole strip the hit area.
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+        VStack(spacing: 0) {
+            VStack(spacing: 16) {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(.white)
+                Text(NSLocalizedString("正在连接", comment: ""))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                Text(session.connectionStatus)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.72))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .frame(minHeight: 40)
             }
-            .frame(width: 292)
-            .background(Color.white,
-                        in: RoundedRectangle(cornerRadius: 24,
-                                             style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(Color(.separator).opacity(0.24), lineWidth: 0.8)
+            .padding(.horizontal, 32)
+            .padding(.top, 150)
+
+            Spacer(minLength: 0)
+
+            Button(role: .cancel, action: session.disconnect) {
+                Text(NSLocalizedString("取消连接", comment: ""))
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .contentShape(Rectangle())
             }
-            .shadow(color: .black.opacity(0.22), radius: 28, y: 10)
+            .buttonStyle(.plain)
+            .background(Color.white.opacity(0.16),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 32)
+            .padding(.bottom, 44)
         }
-        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
+        .transition(.opacity)
     }
 
     private func presentPasswordPrompt(for identifier: String, replacement: String? = nil) {
@@ -1245,6 +1239,14 @@ private struct ServerSettingsView: View {
         Section(NSLocalizedString("屏幕方向", comment: "")) {
             settingsToggle(NSLocalizedString("连接建立后锁定横屏", comment: ""), isOn: $session.autoLandscape,
                            help: NSLocalizedString("默认关闭。开启后，iPhone 连接时进入并保持横屏；关闭时跟随设备方向。iPad 不受影响。", comment: ""))
+        }
+        Section(NSLocalizedString("外观", comment: "")) {
+            Picker(NSLocalizedString("外观", comment: ""), selection: $session.appearance) {
+                ForEach(RemoteAppearance.allCases, id: \.self) { item in
+                    Text(NSLocalizedString(item.title, comment: "")).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
         }
         Section(NSLocalizedString("版本检查", comment: "")) {
             settingsToggle(NSLocalizedString("忽略被控端版本检查", comment: ""),

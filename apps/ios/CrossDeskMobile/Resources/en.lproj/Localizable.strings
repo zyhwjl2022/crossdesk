@@ -432,3 +432,6 @@
 "正在重试连接…" = "Retrying the connection…";
 "滚动" = "Scroll";
 "拖动" = "Drag";
+"外观" = "Appearance";
+"白色" = "Light";
+"黑色" = "Dark";
