@@ -16,7 +16,7 @@ struct RemoteShortcutPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            RemoteKeyboardModeTabs(mode: .shortcuts) { target in
+            RemoteKeyboardModeTabs(mode: .shortcuts, select: { target in
                 // Each tab has to go where it says; sending every tap to the
                 // system keyboard made 电脑键盘 bounce back to 输入法.
                 switch target {
@@ -24,13 +24,30 @@ struct RemoteShortcutPanel: View {
                 case .computer: computerKeyboard()
                 case .shortcuts: break
                 }
-            }
+            }, dismiss: dismiss)
             VStack(spacing: 4) {
-                Picker(NSLocalizedString("快捷键", comment: ""), selection: $category) {
+                // Plain buttons rather than a segmented Picker: taps on the
+                // picker were sometimes swallowed. Changing the group also resets
+                // the page, or the new group could open past its last page and
+                // look like the tap did nothing.
+                HStack(spacing: 0) {
                     ForEach(Array(groups.enumerated()), id: \.element) { index, group in
-                        Text(NSLocalizedString(labels[index], comment: "")).tag(group)
+                        Button {
+                            guard category != group else { return }
+                            category = group
+                            page = 0
+                        } label: {
+                            Text(NSLocalizedString(labels[index], comment: ""))
+                                .font(.system(size: 14, weight: category == group ? .semibold : .regular))
+                                .foregroundStyle(category == group ? Color(uiColor: .systemBlue) : Color.secondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(category == group ? .isSelected : [])
                     }
-                }.pickerStyle(.segmented)
+                }
                 if category == "system" && platform == "linux" {
                     Picker(NSLocalizedString("选择桌面方案", comment: ""), selection: Binding(get: { store.desktop }, set: { store.desktop = $0 })) {
                         Text(NSLocalizedString("选择桌面方案", comment: "")).tag("")

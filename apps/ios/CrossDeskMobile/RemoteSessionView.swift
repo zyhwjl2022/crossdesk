@@ -1047,7 +1047,7 @@ private struct RemoteComputerKeyboard: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            RemoteKeyboardModeTabs(mode: .computer) { target in
+            RemoteKeyboardModeTabs(mode: .computer, select: { target in
                 switch target {
                 case .system:
                     feedback.keyPressed()
@@ -1059,7 +1059,11 @@ private struct RemoteComputerKeyboard: View {
                 case .computer:
                     break
                 }
-            }
+            }, dismiss: {
+                feedback.keyPressed()
+                releaseModifiers()
+                dismiss()
+            })
 
             // The chord switch belongs to the computer keyboard alone, so it sits
             // with the page tabs rather than in the shared mode bar.

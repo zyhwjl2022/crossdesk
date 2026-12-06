@@ -333,32 +333,49 @@ private final class RemoteKeyboardHostView: UIView {
 struct RemoteKeyboardModeTabs: View {
     enum Mode { case system, shortcuts, computer }
 
+    /// Shared with the UIKit bar: same height, same font, same underline gap, so
+    /// the two implementations cannot drift apart again.
+    static let barHeight: CGFloat = 44
+    static let titleFontSize: CGFloat = 15
+    static let underlineHeight: CGFloat = 2
+    static let underlineGap: CGFloat = 4
+
     let mode: Mode
     let select: (Mode) -> Void
+    let dismiss: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
             tab(.system, NSLocalizedString("输入法", comment: ""))
             tab(.shortcuts, NSLocalizedString("快捷键", comment: ""))
             tab(.computer, NSLocalizedString("电脑键盘", comment: ""))
+            Button(action: dismiss) {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.system(size: 17))
+                    .frame(width: 44, height: Self.barHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(NSLocalizedString("收起键盘", comment: ""))
         }
-        .frame(height: 40)
+        .frame(height: Self.barHeight)
         .padding(.horizontal, 4)
         .buttonStyle(.plain)
     }
 
     private func tab(_ item: Mode, _ title: String) -> some View {
         Button { select(item) } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: Self.underlineGap) {
                 Text(title)
-                    .font(.system(size: 15, weight: mode == item ? .semibold : .regular))
-                    // The NSString side paints .systemBlue; pinning the same
-                    // colour here keeps the two implementations identical even
-                    // if the app accent is ever changed.
+                    .font(.system(size: Self.titleFontSize,
+                                  weight: mode == item ? .semibold : .regular))
                     .foregroundStyle(mode == item ? Color(uiColor: .systemBlue) : Color.secondary)
+                    // A fixed line box keeps the gap to the underline identical
+                    // whether the weight is regular or semibold.
+                    .frame(height: 20)
                 Rectangle()
                     .fill(mode == item ? Color(uiColor: .systemBlue) : .clear)
-                    .frame(height: 2)
+                    .frame(height: Self.underlineHeight)
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
@@ -426,15 +443,22 @@ private final class RemoteKeyboardTabButton: UIControl {
         label.isUserInteractionEnabled = false
         label.translatesAutoresizingMaskIntoConstraints = false
         underline.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-        addSubview(underline)
+        // Mirrors the SwiftUI tab: a fixed 20 pt line box, a 4 pt gap, a 2 pt
+        // underline. Deriving the gap from the label height made the selected tab
+        // look different once the weight changed.
+        let stack = UIStackView(arrangedSubviews: [label, underline])
+        stack.axis = .vertical
+        stack.alignment = .fill
+        stack.spacing = RemoteKeyboardModeTabs.underlineGap
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            label.centerXAnchor.constraint(equalTo: centerXAnchor),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2),
-            underline.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            underline.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            underline.bottomAnchor.constraint(equalTo: bottomAnchor),
-            underline.heightAnchor.constraint(equalToConstant: 2)
+            label.heightAnchor.constraint(equalToConstant: 20),
+            underline.heightAnchor.constraint(equalToConstant: RemoteKeyboardModeTabs.underlineHeight),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -449,7 +473,8 @@ private final class RemoteKeyboardTabButton: UIControl {
         // Not `.tintColor`: the bar sets `tintColor = .label`, so a dynamic tint
         // resolves to black or white and the current tab never looked blue.
         label.textColor = isCurrent ? .systemBlue : .secondaryLabel
-        label.font = .systemFont(ofSize: 15, weight: isCurrent ? .semibold : .regular)
+        label.font = .systemFont(ofSize: RemoteKeyboardModeTabs.titleFontSize,
+                                  weight: isCurrent ? .semibold : .regular)
         underline.backgroundColor = isCurrent ? .systemBlue : .clear
         alpha = isHighlighted ? 0.55 : 1
         accessibilityTraits = isCurrent ? [.button, .selected] : .button
@@ -492,14 +517,24 @@ final class RemoteKeyboardInputBar: UIView {
         computerTab.accessibilityLabel = NSLocalizedString("切换到电脑键盘", comment: "")
         computerTab.addTarget(self, action: #selector(switchToComputer), for: .touchUpInside)
 
+        let tabs = UIStackView(arrangedSubviews: [systemTab, shortcutsTab, computerTab])
+        tabs.axis = .horizontal
+        tabs.alignment = .fill
+        tabs.distribution = .fillEqually
+        tabs.spacing = 0
+
+        let dismissButton = RemoteKeyboardDismissButton.makeButton()
+        dismissButton.accessibilityLabel = NSLocalizedString("收起键盘", comment: "")
+        dismissButton.addTarget(self, action: #selector(hideKeyboard), for: .touchUpInside)
+
         row.axis = .horizontal
         row.alignment = .fill
-        row.distribution = .fillEqually
-        row.spacing = 0
-        for item in [systemTab, shortcutsTab, computerTab] { row.addArrangedSubview(item) }
+        row.spacing = 4
+        for item in [tabs, dismissButton] { row.addArrangedSubview(item) }
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
+            dismissButton.widthAnchor.constraint(equalToConstant: RemoteKeyboardDismissButton.sideLength),
             row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
             row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -4),
             row.bottomAnchor.constraint(equalTo: bottomAnchor),
