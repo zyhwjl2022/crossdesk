@@ -696,6 +696,12 @@ private struct ConnectionHomeView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .frame(minHeight: 40)
+
+                // No true percentage exists for an RTC handshake, so this is an
+                // indeterminate bar rather than a fake fraction.
+                IndeterminateProgressBar()
+                    .frame(width: 180)
+                    .padding(.top, 4)
             }
             .padding(.horizontal, 32)
             .padding(.top, 110)
@@ -719,6 +725,28 @@ private struct ConnectionHomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.ignoresSafeArea())
         .transition(.opacity)
+    }
+
+    private struct IndeterminateProgressBar: View {
+        @State private var sliding = false
+
+        var body: some View {
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.18))
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: max(24, width * 0.3))
+                        .offset(x: sliding ? width * 0.7 : 0)
+                        .animation(.linear(duration: 1.2).repeatForever(autoreverses: false),
+                                   value: sliding)
+                }
+            }
+            .frame(height: 3)
+            .onAppear { sliding = true }
+            .accessibilityHidden(true)
+        }
     }
 
     private func presentPasswordPrompt(for identifier: String, replacement: String? = nil) {
