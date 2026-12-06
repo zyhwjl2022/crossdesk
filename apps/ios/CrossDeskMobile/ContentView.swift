@@ -683,6 +683,8 @@ private struct ConnectionHomeView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
 
+            Spacer(minLength: 0)
+
             VStack(spacing: 16) {
                 ProgressView()
                     .controlSize(.large)
@@ -697,38 +699,36 @@ private struct ConnectionHomeView: View {
                     .lineLimit(2)
                     .frame(minHeight: 40)
 
-                // No true percentage exists for an RTC handshake, so this is an
-                // indeterminate bar rather than a fake fraction.
-                IndeterminateProgressBar()
+                StageProgressBar(progress: session.connectionProgress)
                     .frame(width: 180)
                     .padding(.top, 4)
             }
             .padding(.horizontal, 32)
-            .padding(.top, 110)
 
             Spacer(minLength: 0)
 
             Button(role: .cancel, action: session.disconnect) {
                 Text(NSLocalizedString("取消连接", comment: ""))
-                    .font(.body.weight(.semibold))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 50)
+                    .frame(height: 42)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .background(Color.white.opacity(0.16),
-                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .padding(.horizontal, 32)
-            .padding(.bottom, 76)
+            .background(Color.white.opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 88)
+            .padding(.bottom, 64)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.ignoresSafeArea())
         .transition(.opacity)
     }
 
-    private struct IndeterminateProgressBar: View {
-        @State private var sliding = false
+    /// Fills as the handshake advances through its stages.
+    private struct StageProgressBar: View {
+        let progress: Double
 
         var body: some View {
             GeometryReader { proxy in
@@ -737,14 +737,11 @@ private struct ConnectionHomeView: View {
                     Capsule().fill(Color.white.opacity(0.18))
                     Capsule()
                         .fill(Color.white)
-                        .frame(width: max(24, width * 0.3))
-                        .offset(x: sliding ? width * 0.7 : 0)
-                        .animation(.linear(duration: 1.2).repeatForever(autoreverses: false),
-                                   value: sliding)
+                        .frame(width: max(2, width * min(max(progress, 0), 1)))
+                        .animation(.easeInOut(duration: 0.45), value: progress)
                 }
             }
             .frame(height: 3)
-            .onAppear { sliding = true }
             .accessibilityHidden(true)
         }
     }

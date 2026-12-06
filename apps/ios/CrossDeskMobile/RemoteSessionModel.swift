@@ -529,6 +529,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var presenceProbeGeneration: UInt64 = 0
     @Published private(set) var signalConnected = false
     @Published private(set) var signalHasError = false
+    /// Determinate progress for the connecting page, keyed to the handshake
+    /// stages rather than invented: preparing, signing in, gathering, connected.
+    @Published private(set) var connectionProgress: Double = 0
     private var presenceIsForeground = false
     private var awaitingPresenceSnapshot = true
     private var presenceUpdatedAt: [String: ContinuousClock.Instant] = [:]
@@ -911,6 +914,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         sessionVisible = false
         resetRemoteCursorState()
         connectionStatus = NSLocalizedString("正在准备连接…", comment: "")
+        connectionProgress = 0.08
         bridge.connect(toRemoteID: identifier, password: password, expectedKey: expectedHostKey, saved: usingSavedCredential,
                        displayResolutions: RemoteDisplayResolutionStore.message(key: resolutionPreferenceKey))
         armConnectWatchdog()
@@ -1026,6 +1030,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetConnection() {
+        connectionProgress = 0
         connectAttempt = 0
         cancelConnectWatchdog()
         cancelPendingSuspend()
@@ -1750,6 +1755,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         isConnected = state.rawValue == 1
         if !isConnected {
             cancelVideoRecovery()
+        }
+        switch state.rawValue {
+        case 0: connectionProgress = 0.35   // signalling up, building the peer link
+        case 2: connectionProgress = 0.7    // gathering ICE candidates
+        case 1: connectionProgress = 1.0
+        default: break
         }
         // The bridge has spoken, so the "preparing" window is over: stop timing and
         // let the rest of the handshake take as long as it needs.
