@@ -352,6 +352,13 @@ struct RemoteSessionView: View {
                 session.pictureInPicture.enforceManualOnly()
             }
         }
+        // The system keyboard can also be dismissed by iOS itself. Without this
+        // the accessory bar stayed at the bottom with no keyboard under it. The
+        // mode check keeps a switch to the computer keyboard from tearing that
+        // keyboard down, because switching resigns the text view first.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            if keyboardInputVisible, keyboardMode == .system { keyboardInputVisible = false }
+        }
         .onValueChange(of: keyboardInputVisible) { visible in
             if !visible {
                 animateSystemKeyboardPresentation = true
