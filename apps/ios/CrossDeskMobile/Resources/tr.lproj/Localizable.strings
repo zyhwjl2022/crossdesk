@@ -425,3 +425,6 @@
 "无法恢复连接，请重新连接。" = "Bağlantı geri yüklenemedi. Lütfen yeniden bağlanın.";
 "组合键" = "Kombinasyon";
 "输入法" = "Klavye";
+"版本检查" = "Sürüm denetimi";
+"忽略被控端版本检查" = "Uzak sürümü yoksay";
+"默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。" = "Varsayılan olarak açık. Açıkken uzak sürüm denetlenmez ve yükseltme uyarısı gösterilmez.";

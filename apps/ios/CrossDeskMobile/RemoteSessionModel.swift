@@ -424,6 +424,13 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private var videoFrame: RemoteVideoFrame?
     @Published private(set) var remoteCursorVisible = true
     @Published private(set) var remoteCursorShape = 0
+    /// Off by default? No: on by default, so a fork build is not nagged about the
+    /// remote running an older version.
+    @Published var ignoresRemoteVersionCheck: Bool = {
+        UserDefaults.standard.object(forKey: "ignoresRemoteVersionCheck") as? Bool ?? true
+    }() {
+        didSet { UserDefaults.standard.set(ignoresRemoteVersionCheck, forKey: "ignoresRemoteVersionCheck") }
+    }
     @Published private(set) var remoteCursorPosition: CGPoint?
     @Published private(set) var remoteCursorPositionRevision: UInt64 = 0
     @Published private(set) var remoteCursorVisualOffset = CGPoint.zero
@@ -1031,6 +1038,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func checkRemoteVersionIfNeeded() {
+        guard !ignoresRemoteVersionCheck else { return }
         guard hasNetworkConsent, isConnected, remoteHostInfoReceived,
               !remoteVersionCheckAttempted else { return }
         remoteVersionCheckAttempted = true

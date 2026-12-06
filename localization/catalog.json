@@ -15637,6 +15637,48 @@
       "pt-BR": "Teclado",
       "tr": "Klavye",
       "he": "מקלדת"
+    },
+    "版本检查": {
+      "zh-Hans": "版本检查",
+      "en": "Version check",
+      "ru": "Проверка версии",
+      "zh-Hant": "版本檢查",
+      "ja": "バージョン確認",
+      "ko": "버전 확인",
+      "de": "Versionsprüfung",
+      "fr": "Vérification de version",
+      "es": "Comprobación de versión",
+      "pt-BR": "Verificação de versão",
+      "tr": "Sürüm denetimi",
+      "he": "בדיקת גרסה"
+    },
+    "忽略被控端版本检查": {
+      "zh-Hans": "忽略被控端版本检查",
+      "en": "Ignore the remote version",
+      "ru": "Игнорировать версию удалённого узла",
+      "zh-Hant": "忽略被控端版本檢查",
+      "ja": "接続先のバージョンを無視",
+      "ko": "원격 버전 무시",
+      "de": "Remote-Version ignorieren",
+      "fr": "Ignorer la version distante",
+      "es": "Ignorar la versión remota",
+      "pt-BR": "Ignorar a versão remota",
+      "tr": "Uzak sürümü yoksay",
+      "he": "התעלם מגרסת הצד המרוחק"
+    },
+    "默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。": {
+      "zh-Hans": "默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。",
+      "en": "On by default. When on, the remote's version is not checked and no upgrade prompt appears.",
+      "ru": "Включено по умолчанию. При включении версия удалённого узла не проверяется и предложение обновиться не появляется.",
+      "zh-Hant": "預設開啟。開啟後不檢查被控端是否為最新版本，也不會彈出升級提示。",
+      "ja": "既定でオン。オンにすると接続先のバージョンを確認せず、アップグレードの通知も表示しません。",
+      "ko": "기본으로 켜짐. 켜면 원격 버전을 확인하지 않고 업그레이드 안내도 표시하지 않습니다.",
+      "de": "Standardmäßig an. Dann wird die Version des Gegenübers nicht geprüft und kein Upgrade-Hinweis angezeigt.",
+      "fr": "Activé par défaut. La version distante n'est alors pas vérifiée et aucune invite de mise à jour n'apparaît.",
+      "es": "Activado por defecto. No se comprueba la versión remota ni aparece ningún aviso de actualización.",
+      "pt-BR": "Ativado por padrão. A versão remota não é verificada e nenhum aviso de atualização aparece.",
+      "tr": "Varsayılan olarak açık. Açıkken uzak sürüm denetlenmez ve yükseltme uyarısı gösterilmez.",
+      "he": "פועל כברירת מחדל. כשפועל, גרסת הצד המרוחק אינה נבדקת ולא מוצגת הודעת שדרוג."
     }
   },
   "desktop": {
@@ -17755,7 +17797,10 @@
       "正在恢复连接…",
       "无法恢复连接，请重新连接。",
       "组合键",
-      "输入法"
+      "输入法",
+      "版本检查",
+      "忽略被控端版本检查",
+      "默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。"
     ],
     "harmony": [
       "OpenFEC 告知",

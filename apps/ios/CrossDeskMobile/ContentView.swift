@@ -1242,6 +1242,11 @@ private struct ServerSettingsView: View {
             settingsToggle(NSLocalizedString("连接建立后锁定横屏", comment: ""), isOn: $session.autoLandscape,
                            help: NSLocalizedString("默认关闭。开启后，iPhone 连接时进入并保持横屏；关闭时跟随设备方向。iPad 不受影响。", comment: ""))
         }
+        Section(NSLocalizedString("版本检查", comment: "")) {
+            settingsToggle(NSLocalizedString("忽略被控端版本检查", comment: ""),
+                           isOn: $session.ignoresRemoteVersionCheck,
+                           help: NSLocalizedString("默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。", comment: ""))
+        }
         Section {
             DisclosureGroup(isExpanded: $serverConfigurationExpanded) {
                 Toggle(NSLocalizedString("使用自定义服务器", comment: ""), isOn: $usesCustomServer)

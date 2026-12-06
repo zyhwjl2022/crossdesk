@@ -154,6 +154,8 @@ int ConfigCenter::Load(LoadMode mode) {
 
   enable_ip_direct_ = ini_->GetBoolValue(section_, "enable_ip_direct", true);
   ip_direct_only_ = ini_->GetBoolValue(section_, "ip_direct_only", false);
+  microphone_playback_device_ =
+      ini_->GetValue(section_, "microphone_playback_device", "");
   connection_mode_ =
       enable_ip_direct_ &&
               std::strcmp(ini_->GetValue(section_, "connection_mode", "id"), "ip") == 0
@@ -387,6 +389,8 @@ int ConfigCenter::Save() {
                 connection_mode_ == CONNECTION_MODE::DIRECT_IP ? "ip" : "id");
   ini_->SetBoolValue(section_, "enable_ip_direct", enable_ip_direct_);
   ini_->SetBoolValue(section_, "ip_direct_only", ip_direct_only_);
+  ini_->SetValue(section_, "microphone_playback_device",
+                 microphone_playback_device_.c_str());
   ini_->SetBoolValue(section_, "desktop_realtime_rate_control", desktop_realtime_rate_control_.load());
   ini_->SetLongValue(section_, "video_encode_format",
                     static_cast<long>(video_encode_format_));
@@ -573,6 +577,13 @@ int ConfigCenter::SetIpDirectEnabled(bool enabled) {
     return -1;
   enable_ip_direct_ = enabled;
   connection_mode_ = mode;
+  return 0;
+}
+
+int ConfigCenter::SetMicrophonePlaybackDevice(const std::string& device) {
+  if (device == microphone_playback_device_) return 0;
+  if (StoreValues({{"microphone_playback_device", device}}) != 0) return -1;
+  microphone_playback_device_ = device;
   return 0;
 }
 

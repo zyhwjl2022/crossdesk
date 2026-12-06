@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 
 struct SDL_AudioStream;
 
@@ -23,7 +24,11 @@ class VirtualMicrophone {
   VirtualMicrophone();
   ~VirtualMicrophone();
 
-  bool Open();
+  // An empty preferred name keeps the legacy behaviour: pick a known virtual
+  // cable automatically. A non-empty name must match exactly, because writing
+  // into some other device would play the controller's voice out of the host's
+  // speakers instead of making it recordable.
+  bool Open(const std::string& preferred_device = {});
   bool Push(const void* pcm, std::size_t bytes);
   bool DeviceRemoved(std::uint32_t device);
   void Close();

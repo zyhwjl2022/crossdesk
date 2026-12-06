@@ -64,6 +64,12 @@ class ConfigCenter {
   // The Windows transport host stores this even though it has no LAN listener.
   int SetIpDirectOnly(bool enabled);
   int SetDesktopRealtimeRateControl(bool enabled);
+  // Playback device the host's virtual microphone writes into; empty means
+  // auto-detect a known virtual cable.
+  const std::string& GetMicrophonePlaybackDevice() const {
+    return microphone_playback_device_;
+  }
+  int SetMicrophonePlaybackDevice(const std::string& device);
   int SetVideoEncodeFormat(VIDEO_ENCODE_FORMAT video_encode_format);
   int SetTurnMode(TURN_MODE turn_mode);
   int SetForceRelay(bool force_relay);
@@ -172,6 +178,7 @@ class ConfigCenter {
   bool enable_ip_direct_ = true;
   std::atomic<bool> ip_direct_only_{false};
   std::atomic<bool> desktop_realtime_rate_control_{true};
+  std::string microphone_playback_device_;
   VIDEO_ENCODE_FORMAT video_encode_format_ = VIDEO_ENCODE_FORMAT::H264_H265;
   TURN_MODE turn_mode_ = TURN_MODE::AUTO_UDP_TCP;
   static constexpr int kDefaultDirectStartBitrateBps = 2'500'000;

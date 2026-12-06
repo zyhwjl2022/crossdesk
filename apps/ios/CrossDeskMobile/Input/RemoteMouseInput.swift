@@ -14,6 +14,9 @@ final class RemoteMouseInput: ObservableObject {
     private(set) var y: Float = 0.5
     private(set) var revision: UInt64 = 0
     private var gestureLeft = false
+    /// Grace window after a local move during which a remote echo is stale.
+    private static let remoteEchoGrace: TimeInterval = 1.0
+    private var lastLocalMoveUptime: TimeInterval = 0
     private var virtualLeft = false
     private var virtualRight = false
     private(set) var hardwareButtons: Int = 0
@@ -40,6 +43,21 @@ final class RemoteMouseInput: ObservableObject {
     func position(x: Float, y: Float) {
         self.x = min(max(x, 0), 1)
         self.y = min(max(y, 0), 1)
+        lastLocalMoveUptime = ProcessInfo.processInfo.systemUptime
+    }
+
+    /// Apply the position the remote reports. On a weak link that echo arrives a
+    /// few hundred milliseconds late, and overwriting the pointer with it made the
+    /// cursor jump back to where it had been. Ignore echoes that follow a local
+    /// move too closely, and ignore them entirely while the virtual pointer is the
+    /// authority.
+    @discardableResult
+    func applyRemotePosition(x: Float, y: Float) -> Bool {
+        guard virtualPointer == nil else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastLocalMoveUptime >= Self.remoteEchoGrace else { return false }
+        position(x: x, y: y)
+        return true
     }
 
     func aimVirtualPointer() {

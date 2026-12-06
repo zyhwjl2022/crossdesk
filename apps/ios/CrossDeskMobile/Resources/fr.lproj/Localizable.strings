@@ -425,3 +425,6 @@
 "无法恢复连接，请重新连接。" = "Impossible de rétablir la connexion. Reconnectez-vous.";
 "组合键" = "Combinaison";
 "输入法" = "Clavier";
+"版本检查" = "Vérification de version";
+"忽略被控端版本检查" = "Ignorer la version distante";
+"默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。" = "Activé par défaut. La version distante n'est alors pas vérifiée et aucune invite de mise à jour n'apparaît.";

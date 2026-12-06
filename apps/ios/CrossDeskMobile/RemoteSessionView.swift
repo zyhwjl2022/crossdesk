@@ -368,7 +368,9 @@ struct RemoteSessionView: View {
         }
         .onValueChange(of: session.remoteCursorPositionRevision) { _ in
             guard !mouseInput.hasVirtualButton, mouseInput.hardwareButtons == 0, let position = session.remoteCursorPosition else { return }
-            mouseInput.position(x: Float(position.x), y: Float(position.y))
+            // Weak links deliver this echo late; adopting it dragged the pointer
+            // back to where it had been half a second earlier.
+            guard mouseInput.applyRemotePosition(x: Float(position.x), y: Float(position.y)) else { return }
             cursorPosition = position
         }
         .fileImporter(isPresented: $showingFileImporter,

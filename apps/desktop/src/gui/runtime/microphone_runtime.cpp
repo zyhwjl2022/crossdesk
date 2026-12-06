@@ -154,7 +154,8 @@ void GuiRuntime::HandleMicrophoneRequest(const std::string& id, PeerEventHandler
       }
     } else if (!incoming_microphone_controller_.empty() && incoming_microphone_controller_ != id) {
       request.state = MicrophoneState::busy;
-    } else if (virtual_microphone_.Open()) {
+    } else if (virtual_microphone_.Open(
+                   config_center_->GetMicrophonePlaybackDevice())) {
       incoming_microphone_controller_ = id;
       incoming_microphone_request_ = request.request_id;
     } else {

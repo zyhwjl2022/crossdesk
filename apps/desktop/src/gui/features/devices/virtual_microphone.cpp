@@ -28,13 +28,18 @@ bool IsVirtualCable(std::string_view name) {
 
 // Look up a physical device explicitly. Opening the default playback device
 // would route speech to the host's speakers and follow output-device changes.
-SDL_AudioDeviceID FindVirtualCable() {
+// An empty preferred name falls back to recognising a known virtual cable; a
+// non-empty one must match exactly so a missing device never silently becomes
+// the speakers.
+SDL_AudioDeviceID FindPlaybackDevice(const std::string& preferred) {
   int count = 0;
   auto* devices = SDL_GetAudioPlaybackDevices(&count);
   SDL_AudioDeviceID match = 0;
   for (int i = 0; i < count; ++i) {
     const char* name = SDL_GetAudioDeviceName(devices[i]);
-    if (name && IsVirtualCable(name)) {
+    if (!name) continue;
+    const bool hit = preferred.empty() ? IsVirtualCable(name) : preferred == name;
+    if (hit) {
       match = devices[i];
       break;
     }
@@ -50,19 +55,23 @@ VirtualMicrophone::VirtualMicrophone() = default;
 
 VirtualMicrophone::~VirtualMicrophone() { Close(); }
 
-bool VirtualMicrophone::Open() {
+bool VirtualMicrophone::Open(const std::string& preferred_device) {
 #ifdef __OHOS__
   return false;
 #else
   std::lock_guard lock(mutex_);
   if (stream_) return true;
-  const auto device = FindVirtualCable();
+  const auto device = FindPlaybackDevice(preferred_device);
   if (!device) {
+    if (!preferred_device.empty()) {
+      LOG_WARN("Microphone output device is unavailable: {}", preferred_device);
+    } else {
 #ifdef __APPLE__
-    LOG_WARN("Core Audio did not publish the bundled CrossDesk Microphone");
+      LOG_WARN("Core Audio did not publish the bundled CrossDesk Microphone");
 #else
-    LOG_WARN("Microphone forwarding requires a virtual audio cable on the host");
+      LOG_WARN("Microphone forwarding requires a virtual audio cable on the host");
 #endif
+    }
     return false;
   }
 
