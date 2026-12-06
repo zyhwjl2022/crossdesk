@@ -914,6 +914,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         sessionVisible = false
         resetRemoteCursorState()
         connectionStatus = NSLocalizedString("正在准备连接…", comment: "")
+        // A fresh attempt starts from zero. Resuming after a suspend, or retrying
+        // from the failure dialog, used to keep the previous connection's 100 %,
+        // because the shared update helper never lowers the value.
+        if connectAttempt == 0 { connectionProgress = 0 }
         advanceConnectionProgress(0.08)
         bridge.connect(toRemoteID: identifier, password: password, expectedKey: expectedHostKey, saved: usingSavedCredential,
                        displayResolutions: RemoteDisplayResolutionStore.message(key: resolutionPreferenceKey))
