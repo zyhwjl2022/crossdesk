@@ -302,6 +302,21 @@ sideloading tool that re-signs it with your own certificate (AltStore/SideStore,
 Sideloadly, TrollStore, ...), or sign the `.app` yourself with the build steps
 above. The embedded `OpenSSL.framework` is re-signed along with the app.
 
+### Following the fork from SideStore
+
+Every release also carries `source.json`, an AltStore/SideStore source pointing at
+that release's `.ipa`. Its URL is stable, so adding it once is enough to get later
+builds as in-app updates:
+
+```
+https://github.com/zyhwjl2022/crossdesk/releases/latest/download/source.json
+```
+
+SideStore re-signs the download with your certificate, so no Apple credentials are
+needed here. The entry's `version`/`buildVersion` are read from the built bundle's
+`Info.plist`, because SideStore checks the installed app against them; the upstream
+version the fork was cut from is recorded in the entry's description instead.
+
 The bundle's `MARKETING_VERSION` is the numeric part of the release version
 (`1.7.8`), while the tag and file names keep the full upstream version
 (`1.7.8-1-20261201`), because two upstream releases can share the same numeric

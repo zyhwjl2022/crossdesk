@@ -352,6 +352,21 @@ jobs:
             ${{ github.workspace }}/crossdesk-ios-arm64-unsigned-${{ env.VERSION }}.ipa
           if-no-files-found: error
 
+      - name: Write the SideStore source
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Reuses releases/latest so the URL the user adds once keeps resolving
+          # to the newest build instead of pinning a version that ages out.
+          python3 apps/ios/scripts/write_source_json.py \
+            --app "${DERIVED_DATA}/Build/Products/Release-iphoneos/CrossDeskMobile.app" \
+            --ipa "${IPA_FILE}" \
+            --download-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/crossdesk-v${VERSION}/$(basename "${IPA_FILE}")" \
+            --icon-url "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}/apps/ios/CrossDeskMobile/Assets.xcassets/AppIcon.appiconset/CrossDeskAppIcon-1024.png" \
+            --repository "${GITHUB_REPOSITORY}" \
+            --version "${VERSION}" \
+            --output "${GITHUB_WORKSPACE}/source.json"
+
       - name: Publish release
         shell: bash
         env:
@@ -370,5 +385,7 @@ jobs:
             exit 1
           fi
           # Re-running for the same version replaces the existing assets.
+          # source.json rides along so <releases/latest/download/source.json> can
+          # be added to SideStore as a source.
           gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" \
-            "${ZIP_FILE}" "${IPA_FILE}" --clobber
+            "${ZIP_FILE}" "${IPA_FILE}" "${GITHUB_WORKSPACE}/source.json" --clobber
