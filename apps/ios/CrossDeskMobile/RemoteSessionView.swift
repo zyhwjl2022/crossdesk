@@ -1129,7 +1129,7 @@ private struct RemoteComputerKeyboard: View {
                                 keys: row,
                                 activeModifiers: activeModifiers,
                                 action: handleKey, deleteTouch: handleDeleteTouch,
-                                press: handleKeyPress
+                                press: handleKeyPress, modifierPress: handleModifierPress
                             )
                         }
                     }
@@ -1140,7 +1140,7 @@ private struct RemoteComputerKeyboard: View {
                             keys: row,
                             activeModifiers: activeModifiers,
                             action: handleKey, deleteTouch: handleDeleteTouch,
-                            press: handleKeyPress,
+                            press: handleKeyPress, modifierPress: handleModifierPress,
                             fixedEdgeWidth: edgeKeyWidth
                         )
                         .frame(height: sharedRowHeight)
@@ -1150,7 +1150,7 @@ private struct RemoteComputerKeyboard: View {
                         keys: commonRow,
                         activeModifiers: activeModifiers,
                         action: handleKey, deleteTouch: handleDeleteTouch,
-                        press: handleKeyPress
+                        press: handleKeyPress, modifierPress: handleModifierPress
                     )
                     .frame(height: sharedRowHeight)
                 }
@@ -1252,20 +1252,38 @@ private struct RemoteComputerKeyboard: View {
         activeModifiers.removeAll()
     }
 
+    /// Chord mode latches on press; otherwise the modifier is simply held for as
+    /// long as the finger stays down, which is what a physical key does.
+    private func handleModifierPress(_ keyCode: UInt, _ down: Bool) {
+        if chordMode {
+            guard down else { return }
+            if activeModifiers.contains(keyCode) {
+                activeModifiers.remove(keyCode)
+                session.sendKeyState(keyCode, isDown: false)
+            } else {
+                activeModifiers.insert(keyCode)
+                session.sendKeyState(keyCode, isDown: true)
+            }
+        } else {
+            if down { feedback.keyPressed() }
+            session.sendKeyState(keyCode, isDown: down)
+        }
+    }
+
     private func handleDeleteTouch(_ code: UInt, _ pressed: Bool) {
         guard pressed else {
             if deleteRepeat?.code == code { stopDeleteRepeat() }
             return
         }
         stopDeleteRepeat()
-        let modifiers = Array(activeModifiers)
-        activeModifiers.removeAll()
         feedback.keyPressed()
-        session.sendKeyChord(code, modifiers: modifiers)
+        // Hold the key down and repeat key-down events, the way a physical
+        // keyboard auto-repeats; each repeat used to be a full click.
+        session.sendKeyState(code, isDown: true)
         let task = Task { @MainActor [session] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             while !Task.isCancelled {
-                session.sendKeyChord(code, modifiers: modifiers)
+                session.sendKeyState(code, isDown: true)
                 try? await Task.sleep(nanoseconds: 60_000_000)
             }
         }
@@ -1273,7 +1291,10 @@ private struct RemoteComputerKeyboard: View {
     }
 
     private func stopDeleteRepeat() {
-        deleteRepeat?.task.cancel()
+        if let repeatState = deleteRepeat {
+            repeatState.task.cancel()
+            session.sendKeyState(repeatState.code, isDown: false)
+        }
         deleteRepeat = nil
     }
 
@@ -1295,6 +1316,8 @@ private struct RemoteComputerKeyboardRow: View {
     /// a tap, which sent the whole chord in one burst: holding did nothing and
     /// releasing produced a single click on the remote.
     let press: (UInt, Bool) -> Void
+    /// Modifiers behave differently: latched in chord mode, momentary otherwise.
+    let modifierPress: (UInt, Bool) -> Void
     var fixedEdgeWidth: CGFloat? = nil
 
     var body: some View {
@@ -1325,7 +1348,8 @@ private struct RemoteComputerKeyboardRow: View {
                     }
                     .frame(width: width)
                     .overlay {
-                        if case let .stroke(code) = key.action {
+                        switch key.action {
+                        case let .stroke(code):
                             if code == 0x08 || code == 0x2E {
                                 RemoteDeleteKeyTouch { deleteTouch(code, $0) }
                                     .accessibilityHidden(true)
@@ -1333,6 +1357,11 @@ private struct RemoteComputerKeyboardRow: View {
                                 RemoteDeleteKeyTouch { press(code, $0) }
                                     .accessibilityHidden(true)
                             }
+                        case let .modifier(code):
+                            RemoteDeleteKeyTouch { modifierPress(code, $0) }
+                                .accessibilityHidden(true)
+                        default:
+                            EmptyView()
                         }
                     }
                     .accessibilityLabel(key.accessibilityLabel)

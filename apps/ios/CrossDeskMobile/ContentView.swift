@@ -686,9 +686,6 @@ private struct ConnectionHomeView: View {
             Spacer(minLength: 0)
 
             VStack(spacing: 16) {
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(.white)
                 Text(NSLocalizedString("正在连接", comment: ""))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
