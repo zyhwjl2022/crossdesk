@@ -914,7 +914,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         sessionVisible = false
         resetRemoteCursorState()
         connectionStatus = NSLocalizedString("正在准备连接…", comment: "")
-        connectionProgress = 0.08
+        advanceConnectionProgress(0.08)
         bridge.connect(toRemoteID: identifier, password: password, expectedKey: expectedHostKey, saved: usingSavedCredential,
                        displayResolutions: RemoteDisplayResolutionStore.message(key: resolutionPreferenceKey))
         armConnectWatchdog()
@@ -1027,6 +1027,14 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func disconnect() {
         resetConnection()
+    }
+
+    /// Only ever moves forward. A retry restarts the attempt and can report the
+    /// earlier stages again, which made the bar run backwards just before the
+    /// screen switched to the remote picture.
+    private func advanceConnectionProgress(_ value: Double) {
+        guard isConnecting, value > connectionProgress else { return }
+        connectionProgress = min(value, 1)
     }
 
     private func resetConnection() {
@@ -1757,9 +1765,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             cancelVideoRecovery()
         }
         switch state.rawValue {
-        case 0: connectionProgress = 0.35   // signalling up, building the peer link
-        case 2: connectionProgress = 0.7    // gathering ICE candidates
-        case 1: connectionProgress = 1.0
+        case 0: advanceConnectionProgress(0.35)   // signalling up, building the link
+        case 2: advanceConnectionProgress(0.7)    // gathering ICE candidates
+        case 1: advanceConnectionProgress(1.0)
         default: break
         }
         // The bridge has spoken, so the "preparing" window is over: stop timing and
