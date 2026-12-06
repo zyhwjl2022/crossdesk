@@ -418,6 +418,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var resumingFromBackground = false
     private var resumeAttempts = 0
     private var resumeWatchdog: DispatchWorkItem?
+    private var pendingSuspend: DispatchWorkItem?
+    private var suspendBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     var canStartConnection: Bool { !isConnecting && !isConnected && !sessionVisible }
     @Published private var videoFrame: RemoteVideoFrame?
     @Published private(set) var remoteCursorVisible = true
@@ -583,6 +585,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     var privacyNoticeVisible: Bool { privacyNotice.isVisible }
 
     func applicationDidBecomeActive() {
+        // Back before the grace period ended: keep the live peer.
+        cancelPendingSuspend()
         privacyClock = ProcessInfo.processInfo.systemUptime
         privacyScreen.tick(at: privacyClock)
         appIsActive = true
@@ -603,13 +607,44 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         privacyNotice.didEnterBackground()
         suspendVideoForBackground()
         suspendPresenceMonitoring()
-        suspendConnectionForBackground()
+        scheduleSuspendForBackground()
     }
 
     /// iOS suspends the process shortly after backgrounding, so a live peer would
     /// simply time out and report "connection lost". Close it here, on our own
     /// terms, and reconnect when the app comes back. A window the user asked for
     /// is the one case that keeps running.
+    /// A quick app switch should not cost a reconnect, so the peer is kept for
+    /// five seconds. A short background task keeps the app running long enough
+    /// for that timer to fire; without one iOS may freeze us first.
+    private func scheduleSuspendForBackground() {
+        pendingSuspend?.cancel()
+        endSuspendBackgroundTask()
+        suspendBackgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
+            self?.endSuspendBackgroundTask()
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingSuspend = nil
+            self.suspendConnectionForBackground()
+            self.endSuspendBackgroundTask()
+        }
+        pendingSuspend = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+    }
+
+    private func cancelPendingSuspend() {
+        pendingSuspend?.cancel()
+        pendingSuspend = nil
+        endSuspendBackgroundTask()
+    }
+
+    private func endSuspendBackgroundTask() {
+        guard suspendBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(suspendBackgroundTask)
+        suspendBackgroundTask = .invalid
+    }
+
     private func suspendConnectionForBackground() {
         guard (isConnected || isConnecting), !backgroundSuspended else { return }
         guard !pictureInPicture.isActive else { return }
@@ -929,6 +964,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetConnection() {
+        cancelPendingSuspend()
         backgroundSuspended = false
         resumingFromBackground = false
         resumeWatchdog?.cancel()
