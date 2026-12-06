@@ -71,6 +71,14 @@ struct RemoteSessionView: View {
     @State private var viewport = RemoteViewportState()
     /// "拖动" or "滚动" while that gesture is in progress.
     @State private var gestureHint: String?
+
+    /// A drag is a held left button; a scroll is a claimed two-finger slide. The
+    /// button state is authoritative for the first, so it does not depend on the
+    /// long press being recognised.
+    private var activeGestureHint: String? {
+        if mouseInput.leftHeld { return NSLocalizedString("拖动", comment: "") }
+        return gestureHint
+    }
     @State private var videoBottom: CGFloat?
     @State private var privacyControlFrames: [CGRect] = []
     @State private var showingFileImporter = false
@@ -255,8 +263,8 @@ struct RemoteSessionView: View {
                     .zIndex(25)
             }
 
-            if let gestureHint, session.isConnected {
-                Text(gestureHint)
+            if let activeGestureHint, session.isConnected {
+                Text(activeGestureHint)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)

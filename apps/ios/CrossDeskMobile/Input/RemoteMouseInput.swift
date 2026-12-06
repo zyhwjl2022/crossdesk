@@ -17,6 +17,10 @@ final class RemoteMouseInput: ObservableObject {
     /// Grace window after a local move during which a remote echo is stale.
     private static let remoteEchoGrace: TimeInterval = 1.0
     private var lastLocalMoveUptime: TimeInterval = 0
+    /// Published so the UI can show that a drag is in progress. Derived from the
+    /// button state rather than a gesture recogniser: the long press can be
+    /// declined for several reasons, but the button being down is the truth.
+    @Published private(set) var leftHeld = false
     private var virtualLeft = false
     private var virtualRight = false
     private(set) var hardwareButtons: Int = 0
@@ -90,6 +94,7 @@ final class RemoteMouseInput: ObservableObject {
         aimVirtualPointer()
         let previous = buttons
         if left { virtualLeft = down } else { virtualRight = down }
+        if left { leftHeld = down }
         sendChanges(from: previous)
     }
 
@@ -108,6 +113,7 @@ final class RemoteMouseInput: ObservableObject {
     }
 
     func releaseAll() {
+        leftHeld = false
         setHardwareButtons(0)
         setGestureLeft(false)
         setVirtualButton(left: true, down: false)
