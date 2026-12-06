@@ -20,7 +20,12 @@ struct SessionFunctionBar: View {
     private static let iconSize: CGFloat = 40
     /// Fixed box both bottom icons are scaled into, so a symbol and a bitmap end
     /// up the same visual size.
-    private static let iconBox: CGFloat = 22
+    /// Visible height of a symbol, and the frame the padded APK bitmap needs to
+    /// show its glyph at that same height (72/43 of it).
+    private static let symbolIconHeight: CGFloat = 20
+    private static let assetIconHeight: CGFloat = 30
+    /// Fixed slot so the captions below all sit on one baseline.
+    private static let iconSlotHeight: CGFloat = 30
     private static let iconLiftAboveRow: CGFloat = 40
     /// Both pointer keys are drawn this much closer to the middle than the seam.
     private static let iconInsetTowardsCentre: CGFloat = 10
@@ -45,10 +50,10 @@ struct SessionFunctionBar: View {
                     // between the keys.
                     bottomKey(NSLocalizedString("复制", comment: ""),
                               systemImage: "doc.on.doc", action: copy)
-                    bottomKey(NSLocalizedString("粘贴", comment: ""),
-                              systemImage: "doc.on.clipboard", action: paste)
                     bottomKey(NSLocalizedString("键盘", comment: ""),
                               asset: "FunctionKeyKeyboard", action: showKeyboard)
+                    bottomKey(NSLocalizedString("粘贴", comment: ""),
+                              systemImage: "doc.on.clipboard", action: paste)
                 }
                 .frame(width: width, height: Self.rowHeight)
                 .position(x: width / 2, y: dockTop + Self.rowHeight / 2)
@@ -101,23 +106,26 @@ struct SessionFunctionBar: View {
                 // font size draws far smaller than a bitmap at that height, so
                 // matching font size to height left the two rows looking unlike
                 // each other.
+                // Normalise by what the eye sees, not by the image frame. The
+                // keyboard bitmap is 72x72 with its glyph in a 51x43 middle, so
+                // a shared frame height would still render it smaller; drawing it
+                // at a larger frame makes its glyph match a symbol's bounding box.
                 Group {
                     if let systemImage {
                         Image(systemName: systemImage)
                             .resizable()
                             .scaledToFit()
+                            .frame(height: Self.symbolIconHeight)
                     } else if let asset {
                         Image(asset)
                             .resizable()
                             .renderingMode(.original)
                             .scaledToFit()
+                            .frame(height: Self.assetIconHeight)
                     }
                 }
-                // Normalise by height, not by bounding box: the keyboard is
-                // wider than it is tall while the document symbols are not, so a
-                // square box still left them looking unlike each other.
                 .frame(maxWidth: .infinity)
-                .frame(height: Self.iconBox)
+                .frame(height: Self.iconSlotHeight)
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
                 Text(title)
