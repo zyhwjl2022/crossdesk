@@ -661,6 +661,10 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"隐私提示画面", {"隐私提示画面", "Privacy notice", "Экран с уведомлением", "隱私提示畫面", "プライバシー通知画面", "프라이버시 안내 화면", "Datenschutzhinweis anzeigen", "Avis de confidentialité", "Aviso de privacidad", "Aviso de privacidade", "Gizlilik bildirimi", "הודעת פרטיות"}},
   {"纯黑画面", {"纯黑画面", "Black screen", "Чёрный экран", "純黑畫面", "黒一色の画面", "검은 화면", "Schwarzer Bildschirm", "Écran noir", "Pantalla negra", "Tela preta", "Siyah ekran", "מסך שחור"}},
   {"关闭实体显示器", {"关闭实体显示器", "Turn off physical displays", "Отключить физические мониторы", "關閉實體顯示器", "物理ディスプレイをオフにする", "실제 디스플레이 끄기", "Physische Monitore ausschalten", "Éteindre les écrans physiques", "Apagar las pantallas físicas", "Desligar monitores físicos", "Fiziksel ekranları kapat", "כיבוי הצגים הפיזיים"}},
+  {"音频设置", {"音频设置", "Audio", "Аудио", "音訊設定", "オーディオ", "오디오", "Audio", "Audio", "Audio", "Áudio", "Ses", "שמע"}},
+  {"麦克风输出设备", {"麦克风输出设备", "Microphone output device", "Устройство вывода микрофона", "麥克風輸出裝置", "マイク出力デバイス", "마이크 출력 장치", "Mikrofon-Ausgabegerät", "Périphérique de sortie du microphone", "Dispositivo de salida del micrófono", "Dispositivo de saída do microfone", "Mikrofon çıkış aygıtı", "התקן פלט מיקרופון"}},
+  {"自动识别虚拟声卡", {"自动识别虚拟声卡", "Auto-detect a virtual cable", "Автоопределение виртуального кабеля", "自動偵測虛擬音效卡", "仮想オーディオケーブルを自動検出", "가상 오디오 케이블 자동 감지", "Virtuelles Kabel automatisch erkennen", "Détecter automatiquement un câble virtuel", "Detectar automáticamente un cable virtual", "Detectar automaticamente um cabo virtual", "Sanal kabloyu otomatik algıla", "זיהוי אוטומטי של כבל וירטואלי"}},
+  {"被控端用来接收本机麦克风的播放设备，需要虚拟声卡（VB-CABLE、网易虚拟音频设备等）。", {"被控端用来接收本机麦克风的播放设备，需要虚拟声卡（VB-CABLE、网易虚拟音频设备等）。", "Playback device on this host that receives the controller's microphone. Needs a virtual audio cable (VB-CABLE, NetEase virtual audio device, ...).", "Устройство воспроизведения на этом хосте, принимающее микрофон управляющего компьютера. Нужен виртуальный аудиокабель (VB-CABLE и подобные).", "被控端用來接收本機麥克風的播放裝置，需要虛擬音效卡（VB-CABLE、網易虛擬音訊裝置等）。", "このホストで操作側のマイクを受け取る再生デバイス。仮想オーディオケーブル（VB-CABLE など）が必要です。", "이 호스트에서 제어 측 마이크를 받는 재생 장치입니다. 가상 오디오 케이블(VB-CABLE 등)이 필요합니다.", "Wiedergabegerät auf diesem Host, das das Mikrofon des Steuerrechners empfängt. Erfordert ein virtuelles Audiokabel (VB-CABLE usw.).", "Périphérique de lecture sur cet hôte qui reçoit le micro du poste de contrôle. Nécessite un câble audio virtuel (VB-CABLE, etc.).", "Dispositivo de reproducción en este host que recibe el micrófono del equipo de control. Requiere un cable de audio virtual (VB-CABLE, etc.).", "Dispositivo de reprodução neste host que recebe o microfone do controlador. Requer um cabo de áudio virtual (VB-CABLE etc.).", "Bu ana bilgisayarda denetleyicinin mikrofonunu alan oynatma aygıtı. Sanal bir ses kablosu (VB-CABLE vb.) gerekir.", "התקן השמעה במחשב המארח שקולט את המיקרופון של מחשב השליטה. נדרש כבל שמע וירטואלי (VB-CABLE וכדומה)."}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -1007,6 +1011,10 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"swap_remote_ctrl_cmd_hint", "控制 Windows 或 Linux 时，Command 对应 Ctrl，Control 对应 Win 或 Super。"},
   {"mute_local_audio", "仅在控制端播放音频"},
   {"mute_local_audio_failed", "本机音频输出静音失败。请检查输出设备和系统音频录制权限。"},
+  {"audio_settings", "音频设置"},
+  {"microphone_output_device", "麦克风输出设备"},
+  {"microphone_device_auto", "自动识别虚拟声卡"},
+  {"microphone_device_hint", "被控端用来接收本机麦克风的播放设备，需要虚拟声卡（VB-CABLE、网易虚拟音频设备等）。"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1605,7 +1613,11 @@ inline constexpr const char* kSlintLiterals[] = {
   X(swap_remote_ctrl_cmd) \
   X(swap_remote_ctrl_cmd_hint) \
   X(mute_local_audio) \
-  X(mute_local_audio_failed)
+  X(mute_local_audio_failed) \
+  X(audio_settings) \
+  X(microphone_output_device) \
+  X(microphone_device_auto) \
+  X(microphone_device_hint)
 
 }  // namespace localization
 }  // namespace crossdesk

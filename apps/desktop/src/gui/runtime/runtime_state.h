@@ -18,6 +18,7 @@
 #include <shared_mutex>
 #include <string>
 #include <thread>
+#include <vector>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -164,6 +165,9 @@ struct UserSettingsState {
   bool enable_autostart_ = false;
   bool enable_autostart_last_ = false;
   bool enable_daemon_ = false;
+  // Playback devices offered by the microphone output picker, parallel to
+  // the Slint option list without its leading auto-detect entry.
+  std::vector<std::string> microphone_device_choices_;
   bool enable_daemon_last_ = false;
   char file_transfer_save_path_buf_[512] = "";
   std::string file_transfer_save_path_last_;

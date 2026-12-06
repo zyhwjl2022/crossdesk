@@ -178,6 +178,11 @@ inline int ApplyMainWindowStrings(
   strings.set_swap_macos_ctrl_cmd(Text(localization::swap_macos_ctrl_cmd[language]));
   strings.set_swap_macos_ctrl_cmd_hint(Text(localization::swap_macos_ctrl_cmd_hint[language]));
 #endif
+  strings.set_audio_settings(Text(localization::audio_settings[language]));
+  strings.set_microphone_output_device(
+      Text(localization::microphone_output_device[language]));
+  strings.set_microphone_device_auto(Text(localization::microphone_device_auto[language]));
+  strings.set_microphone_device_hint(Text(localization::microphone_device_hint[language]));
   strings.set_privacy_mode(Text(localization::Literal("隐私屏模式", language)));
   std::vector<slint::SharedString> privacy_modes;
   for (auto mode : kPrivacyScreenModes) {

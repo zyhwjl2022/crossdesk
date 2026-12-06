@@ -15679,6 +15679,62 @@
       "pt-BR": "Ativado por padrão. A versão remota não é verificada e nenhum aviso de atualização aparece.",
       "tr": "Varsayılan olarak açık. Açıkken uzak sürüm denetlenmez ve yükseltme uyarısı gösterilmez.",
       "he": "פועל כברירת מחדל. כשפועל, גרסת הצד המרוחק אינה נבדקת ולא מוצגת הודעת שדרוג."
+    },
+    "音频设置": {
+      "zh-Hans": "音频设置",
+      "en": "Audio",
+      "ru": "Аудио",
+      "zh-Hant": "音訊設定",
+      "ja": "オーディオ",
+      "ko": "오디오",
+      "de": "Audio",
+      "fr": "Audio",
+      "es": "Audio",
+      "pt-BR": "Áudio",
+      "tr": "Ses",
+      "he": "שמע"
+    },
+    "麦克风输出设备": {
+      "zh-Hans": "麦克风输出设备",
+      "en": "Microphone output device",
+      "ru": "Устройство вывода микрофона",
+      "zh-Hant": "麥克風輸出裝置",
+      "ja": "マイク出力デバイス",
+      "ko": "마이크 출력 장치",
+      "de": "Mikrofon-Ausgabegerät",
+      "fr": "Périphérique de sortie du microphone",
+      "es": "Dispositivo de salida del micrófono",
+      "pt-BR": "Dispositivo de saída do microfone",
+      "tr": "Mikrofon çıkış aygıtı",
+      "he": "התקן פלט מיקרופון"
+    },
+    "自动识别虚拟声卡": {
+      "zh-Hans": "自动识别虚拟声卡",
+      "en": "Auto-detect a virtual cable",
+      "ru": "Автоопределение виртуального кабеля",
+      "zh-Hant": "自動偵測虛擬音效卡",
+      "ja": "仮想オーディオケーブルを自動検出",
+      "ko": "가상 오디오 케이블 자동 감지",
+      "de": "Virtuelles Kabel automatisch erkennen",
+      "fr": "Détecter automatiquement un câble virtuel",
+      "es": "Detectar automáticamente un cable virtual",
+      "pt-BR": "Detectar automaticamente um cabo virtual",
+      "tr": "Sanal kabloyu otomatik algıla",
+      "he": "זיהוי אוטומטי של כבל וירטואלי"
+    },
+    "被控端用来接收本机麦克风的播放设备，需要虚拟声卡（VB-CABLE、网易虚拟音频设备等）。": {
+      "zh-Hans": "被控端用来接收本机麦克风的播放设备，需要虚拟声卡（VB-CABLE、网易虚拟音频设备等）。",
+      "en": "Playback device on this host that receives the controller's microphone. Needs a virtual audio cable (VB-CABLE, NetEase virtual audio device, ...).",
+      "ru": "Устройство воспроизведения на этом хосте, принимающее микрофон управляющего компьютера. Нужен виртуальный аудиокабель (VB-CABLE и подобные).",
+      "zh-Hant": "被控端用來接收本機麥克風的播放裝置，需要虛擬音效卡（VB-CABLE、網易虛擬音訊裝置等）。",
+      "ja": "このホストで操作側のマイクを受け取る再生デバイス。仮想オーディオケーブル（VB-CABLE など）が必要です。",
+      "ko": "이 호스트에서 제어 측 마이크를 받는 재생 장치입니다. 가상 오디오 케이블(VB-CABLE 등)이 필요합니다.",
+      "de": "Wiedergabegerät auf diesem Host, das das Mikrofon des Steuerrechners empfängt. Erfordert ein virtuelles Audiokabel (VB-CABLE usw.).",
+      "fr": "Périphérique de lecture sur cet hôte qui reçoit le micro du poste de contrôle. Nécessite un câble audio virtuel (VB-CABLE, etc.).",
+      "es": "Dispositivo de reproducción en este host que recibe el micrófono del equipo de control. Requiere un cable de audio virtual (VB-CABLE, etc.).",
+      "pt-BR": "Dispositivo de reprodução neste host que recebe o microfone do controlador. Requer um cabo de áudio virtual (VB-CABLE etc.).",
+      "tr": "Bu ana bilgisayarda denetleyicinin mikrofonunu alan oynatma aygıtı. Sanal bir ses kablosu (VB-CABLE vb.) gerekir.",
+      "he": "התקן השמעה במחשב המארח שקולט את המיקרופון של מחשב השליטה. נדרש כבל שמע וירטואלי (VB-CABLE וכדומה)."
     }
   },
   "desktop": {
@@ -16023,7 +16079,11 @@
     "swap_remote_ctrl_cmd": "控制 Windows 或 Linux 时互换 Ctrl 与 Command",
     "swap_remote_ctrl_cmd_hint": "控制 Windows 或 Linux 时，Command 对应 Ctrl，Control 对应 Win 或 Super。",
     "mute_local_audio": "仅在控制端播放音频",
-    "mute_local_audio_failed": "本机音频输出静音失败。请检查输出设备和系统音频录制权限。"
+    "mute_local_audio_failed": "本机音频输出静音失败。请检查输出设备和系统音频录制权限。",
+    "audio_settings": "音频设置",
+    "microphone_output_device": "麦克风输出设备",
+    "microphone_device_auto": "自动识别虚拟声卡",
+    "microphone_device_hint": "被控端用来接收本机麦克风的播放设备，需要虚拟声卡（VB-CABLE、网易虚拟音频设备等）。"
   },
   "slint": [
     "此端口已被占用，",
@@ -16927,7 +16987,11 @@
       "隐私屏模式",
       "隐私提示画面",
       "纯黑画面",
-      "关闭实体显示器"
+      "关闭实体显示器",
+      "音频设置",
+      "麦克风输出设备",
+      "自动识别虚拟声卡",
+      "被控端用来接收本机麦克风的播放设备，需要虚拟声卡（VB-CABLE、网易虚拟音频设备等）。"
     ],
     "android": [
       "实体按键替代",

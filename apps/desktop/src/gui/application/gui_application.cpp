@@ -1834,6 +1834,46 @@ bool GuiApplication::MinimizeMainWindowToTray() {
 #endif
 }
 
+void GuiApplication::SyncMicrophoneDeviceOptions(bool gallery_window) {
+  auto& window = ui_->Window(gallery_window);
+  // The list is rebuilt every time settings open, because a virtual cable can
+  // be (un)installed while the app runs. Index 0 is auto-detect; the rest map
+  // into microphone_device_choices_ so a save can recover the device name.
+  const auto& configured = config_center_->GetMicrophonePlaybackDevice();
+  std::vector<slint::SharedString> options;
+  microphone_device_choices_.clear();
+  options.push_back(
+      UiText(localization::microphone_device_auto[localization_language_index_]));
+
+  int selected = 0;
+  bool configured_seen = configured.empty();
+  int count = 0;
+  if (auto* devices = SDL_GetAudioPlaybackDevices(&count)) {
+    for (int i = 0; i < count; ++i) {
+      const char* name = SDL_GetAudioDeviceName(devices[i]);
+      if (!name || !*name) continue;
+      if (!configured_seen && configured == name) {
+        selected = static_cast<int>(options.size());
+        configured_seen = true;
+      }
+      microphone_device_choices_.emplace_back(name);
+      options.emplace_back(name);
+    }
+    SDL_free(devices);
+  }
+  // A configured device that is not present right now still has to survive a
+  // save, otherwise opening settings on a machine with the cable unplugged
+  // would silently reset the preference.
+  if (!configured_seen) {
+    selected = static_cast<int>(options.size());
+    microphone_device_choices_.push_back(configured);
+    options.emplace_back(configured);
+  }
+  window.set_microphone_device_index(selected);
+  window.set_microphone_device_options(
+      std::make_shared<slint::VectorModel<slint::SharedString>>(options));
+}
+
 void GuiApplication::ResetSettingsUi(bool gallery_window) {
   if (!ui_) {
     return;
@@ -1883,6 +1923,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_save_remote_previews(config_center_->IsSaveRemotePreviews());
   main->set_desktop_realtime_rate_control(config_center_->IsDesktopRealtimeRateControlEnabled());
   main->set_pause_video_when_minimized(config_center_->IsPauseVideoWhenMinimized());
+  SyncMicrophoneDeviceOptions(gallery_window);
   main->set_mute_local_audio_available(SpeakerCapturer::SupportsMutedOutput());
   main->set_mute_local_audio(config_center_->IsMuteLocalAudio());
   main->set_privacy_on_connect_enabled(
@@ -5798,6 +5839,21 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
     main->set_settings_save_error(UiText(
         localization::Literal("保存失败，请重试", localization_language_index_)));
     return false;
+  }
+  {
+    // Index 0 is auto-detect; anything else maps back into the choice list that
+    // SyncMicrophoneDeviceOptions built for this window.
+    const int chosen = main->get_microphone_device_index();
+    std::string device;
+    if (chosen > 0 &&
+        chosen <= static_cast<int>(microphone_device_choices_.size())) {
+      device = microphone_device_choices_[chosen - 1];
+    }
+    if (config_center_->SetMicrophonePlaybackDevice(device) != 0) {
+      main->set_settings_save_error(UiText(
+          localization::Literal("保存失败，请重试", localization_language_index_)));
+      return false;
+    }
   }
   try {
     const bool listen_all = main->get_lan_listen_all_draft();

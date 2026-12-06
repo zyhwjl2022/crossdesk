@@ -174,6 +174,10 @@ export global UiStrings {
     in-out property <string> version: "Version";
     in-out property <string> copyright: "© 2026 by JUNKUN DI. All rights reserved.";
     in-out property <string> fork-notice: "Windows build maintained by zyhwjl";
+    in-out property <string> audio-settings: "Audio";
+    in-out property <string> microphone-output-device: "Microphone output device";
+    in-out property <string> microphone-device-auto: "Auto-detect a virtual cable";
+    in-out property <string> microphone-device-hint: "Playback device on this host that receives the controller's microphone. Needs a virtual audio cable (VB-CABLE, NetEase virtual audio device, ...).";
     in-out property <string> license: "Licensed under GNU GPL v3.";
     in-out property <string> signal-connected: "Signal server connected";
     in-out property <string> host-online;
@@ -874,6 +878,8 @@ export component MainWindow inherits Window {
     in-out property <int> language-index: 12;
     in property <[string]> language-options;
     in-out property <int> codec-index: 0;
+    in-out property <int> microphone-device-index: 0;
+    in property <[string]> microphone-device-options;
     in-out property <bool> ip-direct-enabled-draft: true;
     in-out property <bool> ip-only-draft;
     in-out property <bool> lan-listen-all-draft: true;
@@ -3484,6 +3490,19 @@ export component MainWindow inherits Window {
                             if root.auto-virtual-display-available: SettingsToggleRow {
                                 label: UiStrings.auto-virtual-display; divider: false;
                                 checked <=> root.auto-virtual-display;
+                            }
+                        }
+                        SettingsGroup {
+                            title: UiStrings.audio-settings; rows: 1;
+                            SettingsRow {
+                                label: UiStrings.microphone-output-device;
+                                enabled: root.microphone-device-options.length > 0;
+                                label-reserve: mic-device-select.width + 28px;
+                                mic-device-select := SettingsSelect {
+                                    x: parent.width - self.width - 12px; y: 4px; width: 228px;
+                                    model: root.microphone-device-options;
+                                    current-index <=> root.microphone-device-index;
+                                }
                             }
                         }
                         if root.swap-macos-ctrl-cmd-available: SettingsGroup {

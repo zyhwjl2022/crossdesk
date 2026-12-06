@@ -142,6 +142,9 @@ private:
 #endif
   void UpdateLocalization();
   void ResetSettingsUi(bool gallery_window = false);
+  // Rebuilds the microphone output device list; the chosen index maps into
+  // microphone_device_choices_, where index 0 means auto-detect.
+  void SyncMicrophoneDeviceOptions(bool gallery_window);
   void SyncMacosModifierSwapSetting();
   bool ValidateSelfHostedSettingsFromUi(bool gallery_window = false);
   bool SaveSettingsFromUi(bool gallery_window = false);
