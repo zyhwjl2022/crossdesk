@@ -691,6 +691,10 @@ private struct ConnectionHomeView: View {
                         .foregroundStyle(Color.red)
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
+                        // A plain button only takes taps on its drawn content, so
+                        // the empty ends of this row were not pressable. Make the
+                        // whole strip the hit area.
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
