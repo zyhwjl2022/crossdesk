@@ -84,6 +84,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
     let controlMode: MouseControlMode
     let remoteCursorPosition: CGPoint?
     let remoteCursorPositionRevision: UInt64
+    let gestureHint: (String?) -> Void
     let viewportScale: CGFloat
     let viewportOffset: CGSize
     let viewportChanged: (CGFloat, CGSize) -> Void
@@ -108,6 +109,7 @@ struct RemoteTouchInputView: UIViewRepresentable {
         view.fixedPicture = fixedPicture
         view.virtualMousePan = virtualMousePan
         view.controlMode = controlMode
+        view.onGestureHint = gestureHint
         view.setViewport(scale: viewportScale, offset: viewportOffset)
         view.onViewportChanged = viewportChanged
         view.onMove = move
@@ -378,11 +380,17 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         handleTouches(touches, event: event, phase: 2)
         // All fingers are up, so the next two-finger gesture picks its own owner.
-        if touches.contains(where: { $0.type == .direct }) { twoFingerOwner = .undecided }
+        if touches.contains(where: { $0.type == .direct }) {
+            twoFingerOwner = .undecided
+            setGestureHint(nil)
+        }
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         handleTouches(touches, event: event, phase: 3)
-        if touches.contains(where: { $0.type == .direct }) { twoFingerOwner = .undecided }
+        if touches.contains(where: { $0.type == .direct }) {
+            twoFingerOwner = .undecided
+            setGestureHint(nil)
+        }
     }
 
     private var gestureRevisions: [ObjectIdentifier: UInt64] = [:]
@@ -438,6 +446,15 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     /// would hand the gesture to the pinch and stop the scroll halfway.
     private enum TwoFingerOwner { case undecided, scroll, pinch }
     private var twoFingerOwner: TwoFingerOwner = .undecided
+    /// Shows a small hint while a drag or a scroll is in progress.
+    var onGestureHint: ((String?) -> Void)?
+    private var gestureHintText: String?
+
+    private func setGestureHint(_ text: String?) {
+        guard gestureHintText != text else { return }
+        gestureHintText = text
+        onGestureHint?(text)
+    }
     private let relativePointerSpeed: CGFloat = 1.35
     private let maximumViewportScale: CGFloat = 10
     private let minimumVisibleHeightFraction: CGFloat = 0.2
@@ -687,6 +704,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         case .began:
             guard let point else { return }
             heldDragPoint = point
+            setGestureHint(NSLocalizedString("拖动", comment: ""))
             onMove?(point.0, point.1)
             onLeftDown?(point.0, point.1)
         case .changed:
@@ -809,6 +827,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         // a later spacing drift cannot turn it into a pinch halfway through.
         if twoFingerOwner == .undecided, travelled >= 6 {
             twoFingerOwner = .scroll
+            setGestureHint(NSLocalizedString("滚动", comment: ""))
         }
         let deltaX = Int(-translation.x / 12)
         // Only Y is inverted. Upstream negated both axes, which made this

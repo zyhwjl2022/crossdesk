@@ -69,6 +69,8 @@ struct RemoteSessionView: View {
     @State private var animateSystemKeyboardPresentation = true
     @State private var waitingForSystemKeyboard = false
     @State private var viewport = RemoteViewportState()
+    /// "拖动" or "滚动" while that gesture is in progress.
+    @State private var gestureHint: String?
     @State private var videoBottom: CGFloat?
     @State private var privacyControlFrames: [CGRect] = []
     @State private var showingFileImporter = false
@@ -146,6 +148,7 @@ struct RemoteSessionView: View {
                         controlMode: session.preferences.mouseControlMode,
                         remoteCursorPosition: session.remoteCursorPosition,
                         remoteCursorPositionRevision: session.remoteCursorPositionRevision,
+                        gestureHint: { gestureHint = $0 },
                         viewportScale: viewport.scale,
                         viewportOffset: viewport.offset,
                         viewportChanged: { scale, offset in
@@ -250,6 +253,21 @@ struct RemoteSessionView: View {
                     .allowsHitTesting(false)
                     .transition(.opacity)
                     .zIndex(25)
+            }
+
+            if let gestureHint, session.isConnected {
+                Text(gestureHint)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.35), in: Capsule())
+                    .padding(.leading, 12)
+                    .padding(.top, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                    .zIndex(27)
             }
 
             if session.isConnected, session.pixelBuffer != nil,

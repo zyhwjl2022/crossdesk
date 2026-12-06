@@ -15763,6 +15763,34 @@
       "pt-BR": "Tentando a conexão novamente…",
       "tr": "Bağlantı yeniden deneniyor…",
       "he": "מנסה להתחבר שוב…"
+    },
+    "滚动": {
+      "zh-Hans": "滚动",
+      "en": "Scroll",
+      "ru": "Прокрутка",
+      "zh-Hant": "捲動",
+      "ja": "スクロール",
+      "ko": "스크롤",
+      "de": "Scrollen",
+      "fr": "Défilement",
+      "es": "Desplazar",
+      "pt-BR": "Rolagem",
+      "tr": "Kaydırma",
+      "he": "גלילה"
+    },
+    "拖动": {
+      "zh-Hans": "拖动",
+      "en": "Drag",
+      "ru": "Перетаскивание",
+      "zh-Hant": "拖曳",
+      "ja": "ドラッグ",
+      "ko": "드래그",
+      "de": "Ziehen",
+      "fr": "Glisser",
+      "es": "Arrastrar",
+      "pt-BR": "Arrastar",
+      "tr": "Sürükle",
+      "he": "גרירה"
     }
   },
   "desktop": {
@@ -17894,7 +17922,9 @@
       "忽略被控端版本检查",
       "默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。",
       "连接超时，请检查网络后重试。",
-      "正在重试连接…"
+      "正在重试连接…",
+      "滚动",
+      "拖动"
     ],
     "harmony": [
       "OpenFEC 告知",
