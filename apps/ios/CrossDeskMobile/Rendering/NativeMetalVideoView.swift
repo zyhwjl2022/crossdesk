@@ -49,7 +49,7 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
     private var starting = false
     private var paused = false
     private var userRequested = false
-    private var possibilityObservation: NSKeyValueObservation?
+    private var readinessTimer: Timer?
     private var startDeadline: DispatchWorkItem?
     var requestFrame: (() -> Void)?
     var restoreInterface: (() -> Bool)?
@@ -63,6 +63,8 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         sessionActive && !paused && (starting || controller?.isPictureInPictureActive == true)
     }
     var isPaused: Bool { paused && controller?.isPictureInPictureActive == true }
+    /// True while the system window is on screen.
+    var isActive: Bool { controller?.isPictureInPictureActive == true }
 
     func attach(_ view: SampleBufferVideoView) {
         guard videoView !== view else { return }
@@ -119,14 +121,52 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         if controller == nil { makeController(for: view) }
         guard let controller else { return false }
         userRequested = true
-        if controller.isPictureInPicturePossible {
-            controller.startPictureInPicture()
-            return true
-        }
-        // A controller built a moment ago is not ready yet. Wait for the system
-        // to report it instead of failing the tap.
-        armStartWhenPossible()
+        starting = true
+        attemptStart()
+        if controller.isPictureInPictureActive { return true }
+        // A controller built for this tap is not ready immediately. Watching
+        // isPictureInPicturePossible alone is not enough: the property can flip
+        // before the observation is installed, which made the first tap do
+        // nothing while the second one worked. Poll it instead.
+        startReadinessTimer()
         return true
+    }
+
+    private func attemptStart() {
+        guard let controller, userRequested, sessionActive,
+              !controller.isPictureInPictureActive,
+              controller.isPictureInPicturePossible else { return }
+        stopReadinessTimer()
+        controller.startPictureInPicture()
+    }
+
+    private func startReadinessTimer() {
+        stopReadinessTimer()
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.attemptStart()
+            if self.controller?.isPictureInPictureActive == true || !self.userRequested {
+                self.stopReadinessTimer()
+            }
+        }
+        readinessTimer = timer
+        startDeadline?.cancel()
+        let deadline = DispatchWorkItem { [weak self] in
+            guard let self, self.controller?.isPictureInPictureActive != true else { return }
+            self.stopReadinessTimer()
+            self.starting = false
+            self.userRequested = false
+            self.failed?()
+        }
+        startDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: deadline)
+    }
+
+    private func stopReadinessTimer() {
+        readinessTimer?.invalidate()
+        readinessTimer = nil
+        startDeadline?.cancel()
+        startDeadline = nil
     }
 
     private func makeController(for view: SampleBufferVideoView) {
@@ -140,31 +180,8 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         self.controller = controller
     }
 
-    private func armStartWhenPossible() {
-        guard let controller else { return }
-        possibilityObservation = controller.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] controller, _ in
-            guard let self, controller.isPictureInPicturePossible, self.userRequested,
-                  !controller.isPictureInPictureActive else { return }
-            self.possibilityObservation = nil
-            self.startDeadline?.cancel()
-            self.startDeadline = nil
-            controller.startPictureInPicture()
-        }
-        startDeadline?.cancel()
-        let deadline = DispatchWorkItem { [weak self] in
-            guard let self, self.controller?.isPictureInPictureActive != true else { return }
-            self.possibilityObservation = nil
-            self.userRequested = false
-            self.failed?()
-        }
-        startDeadline = deadline
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: deadline)
-    }
-
     private func teardownController() {
-        possibilityObservation = nil
-        startDeadline?.cancel()
-        startDeadline = nil
+        stopReadinessTimer()
         controller?.delegate = nil
         if controller?.isPictureInPictureActive == true { controller?.stopPictureInPicture() }
         controller = nil
@@ -197,9 +214,11 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         // The menu item is the only way in. Anything the system opens by itself
         // is closed here, so leaving the app can never leave a window up.
         guard sessionActive, userRequested else {
+            stopReadinessTimer()
             controller.stopPictureInPicture()
             return
         }
+        stopReadinessTimer()
         requestFrame?()
         didStart?()
     }
@@ -208,6 +227,7 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
                                    failedToStartPictureInPictureWithError error: Error) {
         guard self.controller === controller else { return }
         starting = false
+        stopReadinessTimer()
         NSLog("CrossDesk Picture in Picture could not start: %@", error.localizedDescription)
         failed?()
     }
@@ -217,6 +237,7 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         starting = false
         paused = false
         userRequested = false
+        stopReadinessTimer()
         playbackChanged?(true)
         didStop?()
         // Drop the controller once the window is gone, so a later backgrounding

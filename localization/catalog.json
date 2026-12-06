@@ -15567,6 +15567,34 @@
       "pt-BR": "Imagem em imagem",
       "tr": "Resim içinde resim",
       "he": "תמונה בתוך תמונה"
+    },
+    "已在后台挂起，返回后自动恢复": {
+      "zh-Hans": "已在后台挂起，返回后自动恢复",
+      "en": "Suspended in the background. Reconnecting when you return.",
+      "ru": "Приостановлено в фоне. При возврате подключение восстановится.",
+      "zh-Hant": "已在背景掛起，返回後自動恢復",
+      "ja": "バックグラウンドで一時停止しました。戻ると自動的に再接続します。",
+      "ko": "백그라운드에서 일시 중지했습니다. 돌아오면 자동으로 다시 연결합니다.",
+      "de": "Im Hintergrund angehalten. Beim Zurückkehren wird automatisch neu verbunden.",
+      "fr": "Suspendu en arrière-plan. Reconnexion automatique à votre retour.",
+      "es": "Suspendido en segundo plano. Se reconectará al volver.",
+      "pt-BR": "Suspenso em segundo plano. Reconectará ao voltar.",
+      "tr": "Arka planda askıya alındı. Döndüğünüzde otomatik bağlanır.",
+      "he": "הושהה ברקע. עם החזרה תתבצע התחברות מחדש."
+    },
+    "正在恢复连接…": {
+      "zh-Hans": "正在恢复连接…",
+      "en": "Restoring the connection…",
+      "ru": "Восстановление подключения…",
+      "zh-Hant": "正在恢復連線…",
+      "ja": "接続を復元しています…",
+      "ko": "연결을 복원하는 중…",
+      "de": "Verbindung wird wiederhergestellt…",
+      "fr": "Rétablissement de la connexion…",
+      "es": "Restaurando la conexión…",
+      "pt-BR": "Restaurando a conexão…",
+      "tr": "Bağlantı geri yükleniyor…",
+      "he": "משחזר את החיבור…"
     }
   },
   "desktop": {
@@ -17680,7 +17708,9 @@
       "左键",
       "右键",
       "滚轮",
-      "小窗模式"
+      "小窗模式",
+      "已在后台挂起，返回后自动恢复",
+      "正在恢复连接…"
     ],
     "harmony": [
       "OpenFEC 告知",

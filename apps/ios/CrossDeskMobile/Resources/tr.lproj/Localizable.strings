@@ -420,3 +420,5 @@
 "右键" = "Sağ";
 "滚轮" = "Tekerlek";
 "小窗模式" = "Resim içinde resim";
+"已在后台挂起，返回后自动恢复" = "Arka planda askıya alındı. Döndüğünüzde otomatik bağlanır.";
+"正在恢复连接…" = "Bağlantı geri yükleniyor…";

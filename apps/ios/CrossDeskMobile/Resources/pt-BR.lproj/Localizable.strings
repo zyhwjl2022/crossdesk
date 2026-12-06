@@ -420,3 +420,5 @@
 "右键" = "Direito";
 "滚轮" = "Roda";
 "小窗模式" = "Imagem em imagem";
+"已在后台挂起，返回后自动恢复" = "Suspenso em segundo plano. Reconectará ao voltar.";
+"正在恢复连接…" = "Restaurando a conexão…";

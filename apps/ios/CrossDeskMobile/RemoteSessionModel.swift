@@ -412,6 +412,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     /// True while a Picture in Picture window is up. The session view must stay
     /// in the tree then, or its display layer detaches and the window goes black.
     @Published private(set) var keepsVideoLayerMountedForPictureInPicture = false
+    /// The peer was closed on purpose while the app was in the background; the
+    /// close callbacks must not be reported as a failure.
+    private var backgroundSuspended = false
     var canStartConnection: Bool { !isConnecting && !isConnected && !sessionVisible }
     @Published private var videoFrame: RemoteVideoFrame?
     @Published private(set) var remoteCursorVisible = true
@@ -587,6 +590,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         privacyNotice.didBecomeActive(hasNetworkConsent: hasNetworkConsent)
         refreshRecentConnectionPresenceAfterForeground()
         refreshAnnouncements()
+        resumeConnectionAfterBackground()
         resumeVideoAfterForeground()
     }
 
@@ -596,6 +600,32 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         privacyNotice.didEnterBackground()
         suspendVideoForBackground()
         suspendPresenceMonitoring()
+        suspendConnectionForBackground()
+    }
+
+    /// iOS suspends the process shortly after backgrounding, so a live peer would
+    /// simply time out and report "connection lost". Close it here, on our own
+    /// terms, and reconnect when the app comes back. A window the user asked for
+    /// is the one case that keeps running.
+    private func suspendConnectionForBackground() {
+        guard (isConnected || isConnecting), !backgroundSuspended else { return }
+        guard !pictureInPicture.isActive else { return }
+        backgroundSuspended = true
+        connectionStatus = NSLocalizedString("已在后台挂起，返回后自动恢复", comment: "")
+        cancelVideoRecovery()
+        audioPlayer.endSession()
+        pictureInPicture.endSession()
+        bridge.disconnect()
+        isConnected = false
+        isConnecting = false
+    }
+
+    private func resumeConnectionAfterBackground() {
+        guard backgroundSuspended else { return }
+        backgroundSuspended = false
+        connectionStatus = NSLocalizedString("正在恢复连接…", comment: "")
+        // Reuses the id, password and host key this session started with.
+        retry()
     }
 
     func showPrivacyNotice() {
@@ -865,6 +895,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetConnection() {
+        backgroundSuspended = false
         pictureInPicture.endSession()
         clipboardStatus = ""
         controlStatus = ""
@@ -1574,6 +1605,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
               remoteID.isEmpty || remoteID == activeRemoteID else {
             return
         }
+        // A suspend closes the peer on purpose; do not turn those callbacks into
+        // a failure that would tear the session down.
+        if backgroundSuspended, [3, 4, 5].contains(state.rawValue) { return }
         isConnected = state.rawValue == 1
         if !isConnected {
             cancelVideoRecovery()
