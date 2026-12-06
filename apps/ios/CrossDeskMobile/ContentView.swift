@@ -334,10 +334,17 @@ private struct ConnectionHomeView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
 
-            if session.isConnecting {
-                connectionProgressOverlay
-            }
-
+        }
+        // A full-screen cover, not an overlay: an overlay inside the navigation
+        // stack still leaves its toolbar (settings, messages) and the status bar
+        // visible above it.
+        .fullScreenCover(isPresented: Binding(
+            get: { session.isConnecting && !session.isConnected },
+            set: { _ in }
+        )) {
+            connectionProgressOverlay
+                .statusBarHidden(true)
+                .interactiveDismissDisabled()
         }
         .toolbar {
             if #available(iOS 26.0, *) {
@@ -696,9 +703,9 @@ private struct ConnectionHomeView: View {
             }
             .buttonStyle(.plain)
             .background(Color.white.opacity(0.16),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .padding(.horizontal, 32)
-            .padding(.bottom, 44)
+            .padding(.bottom, 76)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.ignoresSafeArea())
