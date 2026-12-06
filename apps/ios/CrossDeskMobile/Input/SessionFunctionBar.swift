@@ -19,9 +19,13 @@ struct SessionFunctionBar: View {
     private static let rowHeight: CGFloat = 64
     private static let iconSize: CGFloat = 40
     private static let iconLiftAboveRow: CGFloat = 40
+    /// Both pointer keys are drawn this much closer to the middle than the seam.
+    private static let iconInsetTowardsCentre: CGFloat = 10
     private static let wheelTrackHeight: CGFloat = 90
-    private static let wheelLiftAboveRow: CGFloat = 240
-    private static let wheelColumnWidth: CGFloat = 44
+    private static let wheelLiftAboveRow: CGFloat = 160
+    /// The track is exactly as wide as the wheel it holds (72x102 at 30 pt high
+    /// is about 21 pt), so it reads as a slot rather than a panel.
+    private static let wheelColumnWidth: CGFloat = 22
     /// Tall enough to hold the wheel track at its lift, the icons and the row.
     private static let containerHeight: CGFloat =
         rowHeight + wheelLiftAboveRow + wheelTrackHeight
@@ -47,13 +51,13 @@ struct SessionFunctionBar: View {
                 iconKey("FunctionKeyLeft", label: NSLocalizedString("左键", comment: "")) {
                     click(left: true)
                 }
-                .position(x: width / 3,
+                .position(x: width / 3 + Self.iconInsetTowardsCentre,
                           y: dockTop - Self.iconLiftAboveRow - Self.iconSize / 2)
 
                 iconKey("FunctionKeyRight", label: NSLocalizedString("右键", comment: "")) {
                     click(left: false)
                 }
-                .position(x: width * 2 / 3,
+                .position(x: width * 2 / 3 - Self.iconInsetTowardsCentre,
                           y: dockTop - Self.iconLiftAboveRow - Self.iconSize / 2)
 
                 wheelKey
