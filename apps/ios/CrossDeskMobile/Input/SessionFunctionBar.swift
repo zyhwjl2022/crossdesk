@@ -30,7 +30,13 @@ struct SessionFunctionBar: View {
     let menu: () -> Void
     let showKeyboard: () -> Void
 
-    private static let rowHeight: CGFloat = 64
+    /// Height the Android layout occupies at the bottom edge. The session reserves
+    /// exactly this much so the keys sit below the picture instead of over it.
+    static let androidReservedHeight: CGFloat = 44
+
+    private static let desktopRowHeight: CGFloat = 64
+    /// Android shows icons only, so its row is just the icon slot plus padding.
+    private static let androidRowHeight: CGFloat = androidReservedHeight
     private static let iconSize: CGFloat = 40
     /// Fixed box both bottom icons are scaled into, so a symbol and a bitmap end
     /// up the same visual size.
@@ -48,9 +54,14 @@ struct SessionFunctionBar: View {
     /// The track is exactly as wide as the wheel it holds (72x102 at 30 pt high
     /// is about 21 pt), so it reads as a slot rather than a panel.
     private static let wheelColumnWidth: CGFloat = 22
+    private var rowHeight: CGFloat {
+        layout == .android ? Self.androidRowHeight : Self.desktopRowHeight
+    }
     /// Tall enough to hold the wheel track at its lift, the icons and the row.
-    private static let containerHeight: CGFloat =
-        rowHeight + wheelLiftAboveRow + wheelTrackHeight
+    /// Android has no pointer keys and no wheel, so it only reserves the row.
+    private var containerHeight: CGFloat {
+        layout == .android ? rowHeight : rowHeight + Self.wheelLiftAboveRow + Self.wheelTrackHeight
+    }
 
     private var leftSeam: CGFloat {
         layout == .android ? Self.androidSeams.0 : Self.desktopSeams.0
@@ -63,7 +74,7 @@ struct SessionFunctionBar: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let height = proxy.size.height
-            let dockTop = height - Self.rowHeight
+            let dockTop = height - rowHeight
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 0) {
                     // The UU APK has no copy or paste icon, so those two use SF
@@ -88,8 +99,8 @@ struct SessionFunctionBar: View {
                                   asset: "FunctionKeyKeyboard", action: showKeyboard)
                     }
                 }
-                .frame(width: width, height: Self.rowHeight)
-                .position(x: width / 2, y: dockTop + Self.rowHeight / 2)
+                .frame(width: width, height: rowHeight)
+                .position(x: width / 2, y: dockTop + rowHeight / 2)
 
                 // Pointer keys and the wheel drive a desktop cursor. An Android
                 // host takes touches directly, so they are left out entirely.
@@ -114,8 +125,11 @@ struct SessionFunctionBar: View {
                 }
             }
         }
-        .frame(height: Self.containerHeight)
-        .ignoresSafeArea(edges: .bottom)
+        .frame(height: containerHeight)
+        // Desktop keys reach the physical edge. Android keys sit inside the safe
+        // area so the session can reserve exactly that band for them, without
+        // either side having to know the inset.
+        .ignoresSafeArea(edges: layout == .desktop ? .bottom : [])
         .environment(\.layoutDirection, .leftToRight)
     }
 
@@ -165,12 +179,15 @@ struct SessionFunctionBar: View {
                 .frame(height: Self.iconSlotHeight)
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
-                Text(title)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
-                    .lineLimit(1)
-                    .fixedSize()
+                // Android keys are icons only; the desktop keeps its caption.
+                if layout == .desktop {
+                    Text(title)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())

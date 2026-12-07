@@ -97,7 +97,11 @@ struct RemoteSessionView: View {
 
     var body: some View {
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
-        let videoEdges: Edge.Set = hasVerticalSystemBar ? .all : (isPhone ? .bottom : [])
+        // Android reserves a band for its keys, so the surface must keep the
+        // bottom safe area instead of extending under it.
+        let androidKeys = session.remotePlatform == .android
+        let videoEdges: Edge.Set = hasVerticalSystemBar ? .all
+            : (isPhone && !androidKeys ? .bottom : [])
         let mouseLayout = virtualMouseLayout
         ZStack {
             Color.black.ignoresSafeArea()
@@ -206,6 +210,12 @@ struct RemoteSessionView: View {
             // Floating controls still use the safe area around the display cutout.
             .ignoresSafeArea(.container, edges: videoEdges)
             .ignoresSafeArea(.keyboard)
+            // Android keys must not cover the picture: shrink the surface by the
+            // bar's height so the video, the touch mapping and the keys each own
+            // their own band. Desktop keeps the keys floating over the video.
+            .padding(.bottom,
+                     session.remotePlatform == .android
+                        ? SessionFunctionBar.androidReservedHeight : 0)
             .transaction { transaction in
                 transaction.animation = nil
                 transaction.disablesAnimations = true
