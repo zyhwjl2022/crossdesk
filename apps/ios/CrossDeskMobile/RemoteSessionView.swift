@@ -1176,9 +1176,11 @@ private struct RemoteComputerKeyboard: View {
         } label: {
             Text(NSLocalizedString("组合键", comment: ""))
                 .font(.system(size: 14, weight: chordMode ? .semibold : .regular))
+                // Blue while armed, matching how the mode tabs mark the current one.
+                .foregroundStyle(chordMode ? Color(uiColor: .systemBlue) : Color.primary)
                 .padding(.horizontal, 10)
                 .frame(height: 30)
-                .background(chordMode ? RemoteKeyboardPalette.specialKey : Color.clear,
+                .background(chordMode ? Color(uiColor: .systemBlue).opacity(0.16) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }
@@ -1250,6 +1252,9 @@ private struct RemoteComputerKeyboard: View {
         // modifiers go with it, or they would stay down on the remote.
         for modifier in activeModifiers { session.sendKeyState(modifier, isDown: false) }
         activeModifiers.removeAll()
+        // Arming is one-shot: the chord it was waiting for has been sent, so drop
+        // back to plain keys instead of leaving the switch on.
+        chordMode = false
     }
 
     /// Chord mode latches on press; otherwise the modifier is simply held for as
@@ -1280,6 +1285,13 @@ private struct RemoteComputerKeyboard: View {
         // Hold the key down and repeat key-down events, the way a physical
         // keyboard auto-repeats; each repeat used to be a full click.
         session.sendKeyState(code, isDown: true)
+        if !activeModifiers.isEmpty {
+            // A latched modifier makes this delete a chord too; spend it the same
+            // way, so the repeats that follow are plain deletes.
+            for modifier in activeModifiers { session.sendKeyState(modifier, isDown: false) }
+            activeModifiers.removeAll()
+            chordMode = false
+        }
         let task = Task { @MainActor [session] in
             try? await Task.sleep(nanoseconds: 400_000_000)
             while !Task.isCancelled {
