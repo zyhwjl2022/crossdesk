@@ -850,9 +850,14 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         // fork divergence is deliberately one axis wide.
         let deltaY = Int(translation.y / 12)
         if deltaX != 0 || deltaY != 0 {
+            // Horizontal already had a path all the way to the host (flag 8, the
+            // horizontal wheel); name the dominant axis so the hint tells the two
+            // apart, and refresh it when the slide changes direction.
             if abs(deltaY) >= abs(deltaX) {
+                setGestureHint(NSLocalizedString("滚动", comment: ""))
                 onScroll?(point.0, point.1, 0, deltaY.signum())
             } else {
+                setGestureHint(NSLocalizedString("横向滚动", comment: ""))
                 onScroll?(point.0, point.1, deltaX.signum(), 0)
             }
             recognizer.setTranslation(.zero, in: self)

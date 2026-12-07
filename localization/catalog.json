@@ -15833,6 +15833,20 @@
       "pt-BR": "Escuro",
       "tr": "Koyu",
       "he": "כהה"
+    },
+    "横向滚动": {
+      "zh-Hans": "横向滚动",
+      "en": "Scroll sideways",
+      "ru": "Горизонтальная прокрутка",
+      "zh-Hant": "橫向捲動",
+      "ja": "横スクロール",
+      "ko": "가로 스크롤",
+      "de": "Seitlich scrollen",
+      "fr": "Défilement horizontal",
+      "es": "Desplazar en horizontal",
+      "pt-BR": "Rolagem horizontal",
+      "tr": "Yatay kaydırma",
+      "he": "גלילה אופקית"
     }
   },
   "desktop": {
@@ -17969,7 +17983,8 @@
       "拖动",
       "外观",
       "白色",
-      "黑色"
+      "黑色",
+      "横向滚动"
     ],
     "harmony": [
       "OpenFEC 告知",
