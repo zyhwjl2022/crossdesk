@@ -61,6 +61,18 @@
 
 当前不包含安卓被控端或 iOS 全部附加功能。硬件能力取决于设备和编码格式，软件回退时高分辨率或高帧率可能增加功耗；可通过悬浮菜单的画面设置降低画质或采集帧率。暂只构建 `arm64-v8a`，不支持 x86 模拟器或 32 位设备。
 
+## Android 被控端（开发版）
+
+本分支在同一个 APK 里提供被控端。包名改为 `cn.zyhwjl.crossdeskhost`，可与已发布的控制端并装。它复用控制端的 MiniRTC Peer、设备登录和 `RemoteAction` 协议，只是把本机注册成可被连接的设备。
+
+- **屏幕采集**：`HostService` 通过 MediaProjection 镜像到 `HostCapture`，帧转换为 NV12 后交给 MiniRTC 的 MediaCodec 编码器。
+- **远程输入**：`HostInputDaemon` 以 `app_process` 在 root（`su`）下常驻，用 `InputManager.injectInputEvent` 注入指针、触摸和按键；普通 App 进程没有 `INJECT_EVENTS`。
+- **登录身份**：使用与控制端相同的 Ed25519 设备身份。服务器只在首次注册时下发密码，之后登录只返回 ID，所以密码在首次获得后保存在本机（Android Keystore 加密）。
+- **界面**：设置 → 被控端；页面同时显示 ID 与密码，各自带复制按钮。
+- **开机与看护**：`HostBootReceiver` 响应 `BOOT_COMPLETED`；`scripts/99-crossdesk-host.sh` 安装到 `/data/adb/service.d/`，等待 `sys.boot_completed` 后设置 `PROJECT_MEDIA allow`、保持亮屏，并每 10 秒检查进程与投屏，缺失时重新拉起并点掉系统投屏确认框。日志在 `/data/adb/crossdesk-host.log`。
+
+已知限制：MediaProjection 在锁屏、息屏时会停止，带密码的锁屏需要人工解锁一次；Android 15 禁止从 `BOOT_COMPLETED` 启动 `mediaProjection` 类型前台服务，所以开机后由看护脚本补做投屏授权。需要在设备上开启 USB/无线调试并允许 `su`。
+
 ## 本机更新提示
 
 完成联网授权后，每次启动或从后台返回时检查一次公共版本文件，前台远程连接结束后再检查一次；同时触发时复用正在进行的请求。不进行周期性检查或自动重试，失败时保留已发现的新版本提示，等待下一次触发或手动检查；进入后台或撤回授权时取消请求并忽略过期回复。
