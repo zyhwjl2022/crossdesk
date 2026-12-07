@@ -229,6 +229,7 @@ private final class RemoteAudioPlayer {
     private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000,
                                        channels: 1)!
     private var enabled = true
+    private var keepAliveActive = false
     private var queuedBuffers = 0
 
     init() {
@@ -252,6 +253,7 @@ private final class RemoteAudioPlayer {
     func endSession() {
         queue.async {
             self.enabled = false
+            self.keepAliveActive = false
             self.player.stop()
             self.engine.stop()
             self.queuedBuffers = 0
@@ -259,11 +261,63 @@ private final class RemoteAudioPlayer {
         }
     }
 
+    /// Keeps the process running while the app is backgrounded, so the signalling
+    /// socket can still answer its heartbeat. Plays silence: there is nothing to
+    /// hear, but iOS only grants background time while audio is actually running,
+    /// and stopping the session was what let the process freeze.
+    func beginBackgroundKeepAlive() {
+        queue.async {
+            guard !self.keepAliveActive else { return }
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .moviePlayback,
+                                        options: [.mixWithOthers])
+                try session.setActive(true)
+                if !self.engine.isRunning { try self.engine.start() }
+                self.startSilenceLoop()
+                self.keepAliveActive = true
+            } catch {
+                NSLog("CrossDesk background keep-alive failed: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    func endBackgroundKeepAlive() {
+        queue.async {
+            guard self.keepAliveActive else { return }
+            self.keepAliveActive = false
+            self.player.stop()
+            self.queuedBuffers = 0
+            if self.enabled {
+                // startIfNeeded returns early when the engine is already running,
+                // and player.stop() left the node silent, so resume it here.
+                if self.engine.isRunning {
+                    if !self.player.isPlaying { self.player.play() }
+                } else {
+                    self.startIfNeeded()
+                }
+            } else {
+                self.engine.stop()
+            }
+        }
+    }
+
+    private func startSilenceLoop() {
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format,
+                                            frameCapacity: 4_800) else { return }
+        buffer.frameLength = buffer.frameCapacity
+        if let channel = buffer.floatChannelData?[0] {
+            channel.update(repeating: 0, count: Int(buffer.frameCapacity))
+        }
+        player.scheduleBuffer(buffer, at: nil, options: [.loops], completionHandler: nil)
+        if !player.isPlaying { player.play() }
+    }
+
     func enqueue(_ data: Data) {
         guard !data.isEmpty, data.count.isMultiple(of: MemoryLayout<Int16>.size),
               let frameCount = AVAudioFrameCount(exactly: data.count / MemoryLayout<Int16>.size) else { return }
         queue.async {
-            guard self.enabled, self.queuedBuffers < 80 else { return }
+            guard self.enabled, !self.keepAliveActive, self.queuedBuffers < 80 else { return }
             self.startIfNeeded()
             guard self.engine.isRunning,
                   let buffer = AVAudioPCMBuffer(pcmFormat: self.format,
@@ -686,7 +740,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         backgroundSuspended = true
         connectionStatus = NSLocalizedString("已在后台挂起，返回后自动恢复", comment: "")
         cancelVideoRecovery()
-        audioPlayer.endSession()
+        // Keep the audio session alive instead of tearing it down: an inactive
+        // session lets iOS freeze the process, and a frozen process cannot answer
+        // the signalling heartbeat.
+        audioPlayer.beginBackgroundKeepAlive()
         pictureInPicture.endSession()
         bridge.disconnect()
         isConnected = false
@@ -694,6 +751,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resumeConnectionAfterBackground() {
+        audioPlayer.endBackgroundKeepAlive()
         guard backgroundSuspended, !resumingFromBackground else { return }
         resumingFromBackground = true
         connectionStatus = NSLocalizedString("正在恢复连接…", comment: "")
