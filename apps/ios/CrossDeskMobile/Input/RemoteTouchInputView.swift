@@ -542,9 +542,11 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         mouseInput?.viewportSize = renderRect()?.size ?? .zero
         let constrained = constrainedViewportOffset(viewportOffset,
                                                      scale: viewportScale)
-        guard constrained != viewportOffset else { return }
-        viewportOffset = constrained
-        publishViewport()
+        if constrained != viewportOffset {
+            viewportOffset = constrained
+            publishViewport()
+        }
+        publishVisiblePointerBounds()
     }
 
     func setViewport(scale: CGFloat, offset: CGSize) {
@@ -582,12 +584,9 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
             Float(min(max(position.y, 0), 1))
         )
         lastRemoteCursorPoint = point
-        guard controlMode == .relative,
-              mouseInput?.hasVirtualButton != true,
-              !relativePanActive,
-              heldDragPoint == nil, !hardwareDragActive,
-              hoverLastLocation == nil else { return }
-        relativeCursorPoint = point
+        // Deliberately does not feed the pointer in relative mode: the controller
+        // drives it, and adopting the host's echo made the cursor stutter back.
+        // The host's own cursor is still visible in the captured frame.
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
@@ -1052,6 +1051,30 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         guard let renderRect = renderRect(), renderRect.contains(point) else { return nil }
         return (Float((point.x - renderRect.minX) / renderRect.width),
                 Float((point.y - renderRect.minY) / renderRect.height))
+    }
+
+    /// The part of the picture that is actually on screen, in normalized
+    /// coordinates. Identity when nothing is zoomed.
+    private var visibleNormalizedRect: CGRect {
+        guard let rect = renderRect(), rect.width > 0, rect.height > 0 else {
+            return CGRect(x: 0, y: 0, width: 1, height: 1)
+        }
+        let visible = rect.intersection(bounds)
+        guard !visible.isNull, visible.width > 0, visible.height > 0 else {
+            return CGRect(x: 0, y: 0, width: 1, height: 1)
+        }
+        return CGRect(x: (visible.minX - rect.minX) / rect.width,
+                      y: (visible.minY - rect.minY) / rect.height,
+                      width: visible.width / rect.width,
+                      height: visible.height / rect.height)
+    }
+
+    private func publishVisiblePointerBounds() {
+        mouseInput?.visibleRect = visibleNormalizedRect
+        if let pointer = mouseInput?.virtualPointer {
+            // Re-clamp: zooming can scroll the current pointer out of view.
+            mouseInput?.position(x: Float(pointer.x), y: Float(pointer.y))
+        }
     }
 
     private func renderRect() -> CGRect? {

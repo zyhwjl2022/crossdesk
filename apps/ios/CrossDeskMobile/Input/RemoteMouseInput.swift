@@ -48,9 +48,17 @@ final class RemoteMouseInput: ObservableObject {
 
     var hasVirtualButton: Bool { virtualLeft || virtualRight }
 
+    /// Normalized region currently on screen. When the picture is zoomed in the
+    /// pointer must stay inside it: a pointer parked on a part that is scrolled
+    /// away made the view jump towards it, and clicks there land on something the
+    /// user cannot see.
+    var visibleRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+
     func position(x: Float, y: Float) {
-        self.x = min(max(x, 0), 1)
-        self.y = min(max(y, 0), 1)
+        let minX = Float(visibleRect.minX), maxX = Float(visibleRect.maxX)
+        let minY = Float(visibleRect.minY), maxY = Float(visibleRect.maxY)
+        self.x = min(max(x, minX), max(minX, maxX))
+        self.y = min(max(y, minY), max(minY, maxY))
         lastLocalMoveUptime = ProcessInfo.processInfo.systemUptime
     }
 
@@ -74,8 +82,12 @@ final class RemoteMouseInput: ObservableObject {
 
     func moveVirtualPointer(by delta: CGSize, sendMove: Bool = true) {
         guard let point = virtualPointer, viewportSize.width > 0, viewportSize.height > 0 else { return }
-        virtualPointer = CGPoint(x: min(max(point.x + delta.width / viewportSize.width, 0), 1),
-                                 y: min(max(point.y + delta.height / viewportSize.height, 0), 1))
+        // Clamp to the visible region too: the arrow and the mouse pad follow this
+        // value, so leaving it outside the screen drew them off-picture.
+        let minX = visibleRect.minX, maxX = max(visibleRect.minX, visibleRect.maxX)
+        let minY = visibleRect.minY, maxY = max(visibleRect.minY, visibleRect.maxY)
+        virtualPointer = CGPoint(x: min(max(point.x + delta.width / viewportSize.width, minX), maxX),
+                                 y: min(max(point.y + delta.height / viewportSize.height, minY), maxY))
         aimVirtualPointer()
         if sendMove { emit(0) }
     }
