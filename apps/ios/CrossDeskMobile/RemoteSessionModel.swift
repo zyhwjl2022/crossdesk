@@ -465,7 +465,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published var audioEnabled = true
     @Published private(set) var clipboardStatus = ""
     @Published private(set) var keyboardInputStatus = ""
-    var nativeTouchEnabled: Bool { supportsNativeTouch && preferences.nativeTouch }
+    /// An Android host has no desktop pointer, so touch is the only input it can
+    /// take. That also makes the touch switch non-optional there.
+    var usesTouchOnly: Bool { remotePlatform == .android }
+    var nativeTouchEnabled: Bool { usesTouchOnly || (supportsNativeTouch && preferences.nativeTouch) }
     @Published private(set) var supportsNativeTouch = false
     @Published private(set) var supportsRelativeMouse = false
     @Published private(set) var supportsTextInput = false

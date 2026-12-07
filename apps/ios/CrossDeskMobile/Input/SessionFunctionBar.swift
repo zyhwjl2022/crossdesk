@@ -91,23 +91,27 @@ struct SessionFunctionBar: View {
                 .frame(width: width, height: Self.rowHeight)
                 .position(x: width / 2, y: dockTop + Self.rowHeight / 2)
 
-                // The pointer keys straddle the seams of the row below, so their
-                // positions follow however many keys that row has.
-                iconKey("FunctionKeyLeft", label: NSLocalizedString("左键", comment: "")) {
-                    click(left: true)
-                }
-                .position(x: width * leftSeam + Self.iconInsetTowardsCentre,
-                          y: dockTop - Self.iconLiftAboveRow - Self.iconSize / 2)
+                // Pointer keys and the wheel drive a desktop cursor. An Android
+                // host takes touches directly, so they are left out entirely.
+                if layout == .desktop {
+                    // The pointer keys straddle the seams of the row below, so
+                    // their positions follow however many keys that row has.
+                    iconKey("FunctionKeyLeft", label: NSLocalizedString("左键", comment: "")) {
+                        click(left: true)
+                    }
+                    .position(x: width * leftSeam + Self.iconInsetTowardsCentre,
+                              y: dockTop - Self.iconLiftAboveRow - Self.iconSize / 2)
 
-                iconKey("FunctionKeyRight", label: NSLocalizedString("右键", comment: "")) {
-                    click(left: false)
-                }
-                .position(x: width * rightSeam - Self.iconInsetTowardsCentre,
-                          y: dockTop - Self.iconLiftAboveRow - Self.iconSize / 2)
+                    iconKey("FunctionKeyRight", label: NSLocalizedString("右键", comment: "")) {
+                        click(left: false)
+                    }
+                    .position(x: width * rightSeam - Self.iconInsetTowardsCentre,
+                              y: dockTop - Self.iconLiftAboveRow - Self.iconSize / 2)
 
-                wheelKey
-                    .position(x: width - Self.wheelColumnWidth / 2 - 12,
-                              y: dockTop - Self.wheelLiftAboveRow - Self.wheelTrackHeight / 2)
+                    wheelKey
+                        .position(x: width - Self.wheelColumnWidth / 2 - 12,
+                                  y: dockTop - Self.wheelLiftAboveRow - Self.wheelTrackHeight / 2)
+                }
             }
         }
         .frame(height: Self.containerHeight)

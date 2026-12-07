@@ -142,7 +142,8 @@ struct RemoteSessionView: View {
                     RemoteTouchInputView(
                         mouseInput: mouseInput,
                         keyboardGeometry: keyboardInputVisible ? keyboardGeometry : nil,
-                        hardwareInputEnabled: session.isConnected && session.pixelBuffer != nil && scenePhase == .active
+                        hardwareInputEnabled: session.isConnected && session.pixelBuffer != nil
+                            && scenePhase == .active && !session.usesTouchOnly
                             && !gameActive && !statusMenuVisible
                             && !showingFileImporter && !shortcutManagerVisible && !session.privacyScreen.unlockNotice
                             && session.remoteUpdateMessage == nil,
@@ -1672,7 +1673,9 @@ private struct FloatingSessionMenu: View {
                             close()
                             session.pictureInPicture.start()
                         }
-                        if session.supportsNativeTouch {
+                        // Hidden when touch is the only input: there is nothing to
+                        // switch back to.
+                        if session.supportsNativeTouch, !session.usesTouchOnly {
                             FloatingControlButton(title: NSLocalizedString("原生触控", comment: ""),
                                                   symbol: "hand.point.up.left", selected: session.nativeTouchEnabled) {
                                 releaseMouse()
