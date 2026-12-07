@@ -26,6 +26,7 @@
 #include "latest_frame_worker.h"
 #include "video_picture.h"
 #include "video_timing.h"
+#include "host_peer.h"
 
 namespace {
 using namespace crossdesk;
@@ -324,10 +325,11 @@ Session* From(jlong handle) { return reinterpret_cast<Session*>(handle); }
 
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* java_vm, void*) {
   vm = java_vm;
+  crossdesk::android_host::SetJavaVm(java_vm);
   if (MiniRtcSetAndroidJavaVm(java_vm) != 0) return JNI_ERR;
   return JNI_VERSION_1_6;
 }
-#define JNI_METHOD(name) Java_cn_crossdesk_mobile_NativeSession_##name
+#define JNI_METHOD(name) Java_cn_zyhwjl_crossdeskhost_NativeSession_##name
 extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(nGenerateTrustKey)(JNIEnv* env, jclass) {
   try {
     auto seed = mobile_controller::DeviceTrustIdentity::GeneratePrivateKey();

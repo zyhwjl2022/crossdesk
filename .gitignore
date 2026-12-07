@@ -21,3 +21,11 @@ node_modules/
 __pycache__/
 *.pyc
 .scratch/
+
+# Local Android host build caches and scratch artifacts
+.tools/
+.scratch/
+apps/android/app/build/
+apps/android/build/
+apps/android/.native/
+apps/android/local.properties

@@ -1,11 +1,11 @@
 plugins { id 'com.android.application' }
 
 android {
-    namespace = 'cn.crossdesk.mobile'
+    namespace = 'cn.zyhwjl.crossdeskhost'
     compileSdk = 36
     ndkVersion = '28.2.13676358'
     defaultConfig {
-        applicationId = 'cn.crossdesk.mobile'
+        applicationId = 'cn.zyhwjl.crossdeskhost'
         minSdk = 26
         targetSdk = 36
         versionCode = providers.gradleProperty('crossdeskVersionCode').get().toInteger()

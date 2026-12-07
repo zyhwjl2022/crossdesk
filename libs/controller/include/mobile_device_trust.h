@@ -25,6 +25,10 @@ class DeviceTrustIdentity {
   static bool IsChallenge(std::string_view data) noexcept;
   std::string PairingInfo(const std::string& device_id, const std::string& name) const;
   const std::string& Fingerprint() const;
+  // Hex-encoded raw Ed25519 public key and signature helpers for the shared
+  // device-login challenge protocol.
+  const std::string& PublicKey() const;
+  std::string Sign(std::string_view transcript) const;
   // nullopt: ordinary control message; empty: unsupported/malformed challenge.
   std::optional<std::string> ChallengeResponse(std::string_view data,
       const std::string& device_id, const std::string& name) const noexcept;
