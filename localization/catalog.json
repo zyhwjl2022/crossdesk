@@ -15847,6 +15847,34 @@
       "pt-BR": "Rolagem horizontal",
       "tr": "Yatay kaydırma",
       "he": "גלילה אופקית"
+    },
+    "主页": {
+      "zh-Hans": "主页",
+      "en": "Home",
+      "ru": "Главная",
+      "zh-Hant": "主頁",
+      "ja": "ホーム",
+      "ko": "홈",
+      "de": "Startseite",
+      "fr": "Accueil",
+      "es": "Inicio",
+      "pt-BR": "Início",
+      "tr": "Ana sayfa",
+      "he": "דף הבית"
+    },
+    "菜单": {
+      "zh-Hans": "菜单",
+      "en": "Menu",
+      "ru": "Меню",
+      "zh-Hant": "選單",
+      "ja": "メニュー",
+      "ko": "메뉴",
+      "de": "Menü",
+      "fr": "Menu",
+      "es": "Menú",
+      "pt-BR": "Menu",
+      "tr": "Menü",
+      "he": "תפריט"
     }
   },
   "desktop": {
@@ -17984,7 +18012,9 @@
       "外观",
       "白色",
       "黑色",
-      "横向滚动"
+      "横向滚动",
+      "主页",
+      "菜单"
     ],
     "harmony": [
       "OpenFEC 告知",

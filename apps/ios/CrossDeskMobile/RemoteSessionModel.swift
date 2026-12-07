@@ -1673,6 +1673,22 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         sendKeyChord(keyCode, modifiers: [])
     }
 
+    /// Android navigation keys. These Windows virtual-key values are used instead
+    /// of Android keycodes so they cannot collide with the desktop Home/Backspace
+    /// semantics; the Android host maps them to KEYCODE_BACK/HOME/APP_SWITCH.
+    enum AndroidGlobalAction: UInt {
+        case back = 0xA6   // VK_BROWSER_BACK
+        case home = 0xAC   // VK_BROWSER_HOME
+        case menu = 0x5D   // VK_APPS
+    }
+
+    func sendAndroidGlobalAction(_ action: AndroidGlobalAction) {
+        guard hasNetworkConsent, isConnected, remotePlatform == .android,
+              !privacyScreen.unlockNotice else { return }
+        keyboardInputStatus = ""
+        sendKeyChord(action.rawValue, modifiers: [])
+    }
+
     func sendKeyChord(_ keyCode: UInt, modifiers: [UInt]) {
         guard hasNetworkConsent, isConnected, !privacyScreen.unlockNotice else { return }
         bridge.sendKeyChord(keyCode, modifiers: RemoteShortcut.modifierKeys.filter(modifiers.contains).map { NSNumber(value: $0) })

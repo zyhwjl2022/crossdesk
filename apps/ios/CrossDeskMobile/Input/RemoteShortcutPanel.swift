@@ -9,8 +9,14 @@ struct RemoteShortcutPanel: View {
     let manage: () -> Void
     @State private var category = "common"
     @State private var page = 0
-    private let groups = ["common", "keys", "system", "mine"]
-    private let labels = ["常用", "按键", "系统", "我的"]
+    // Android has neither the desktop preset group nor a system set, so showing
+    // those tabs would only offer empty pages.
+    private var groups: [String] {
+        platform == "android" ? ["keys", "mine"] : ["common", "keys", "system", "mine"]
+    }
+    private var labels: [String] {
+        platform == "android" ? ["按键", "我的"] : ["常用", "按键", "系统", "我的"]
+    }
     private var platform: String { session.remotePlatform.rawValue }
     private var items: [RemoteShortcut] { store.items(platform: platform).filter { $0.group == category } }
 

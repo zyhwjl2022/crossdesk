@@ -283,8 +283,12 @@ struct RemoteSessionView: View {
                !session.privacyScreen.unlockNotice {
                 SessionFunctionBar(
                     mouse: mouseInput,
+                    layout: session.remotePlatform == .android ? .android : .desktop,
                     copy: { session.sendCopyCommand() },
                     paste: { session.sendPasteCommand() },
+                    back: { session.sendAndroidGlobalAction(.back) },
+                    home: { session.sendAndroidGlobalAction(.home) },
+                    menu: { session.sendAndroidGlobalAction(.menu) },
                     showKeyboard: { keyboardInputVisible = true }
                 )
                 // Flush with the bottom edge: the bar owns its own safe-area
@@ -1738,8 +1742,14 @@ private struct FloatingSessionMenu: View {
                                               symbol: "lock.trianglebadge.exclamationmark",
                                               action: session.sendSecureAttention)
                     }
-                    FloatingControlButton(title: NSLocalizedString("剪贴板", comment: ""), symbol: "doc.on.clipboard",
-                                          action: session.sendClipboard)
+                    // The Android host has no clipboard capability flag, so its
+                    // first release ignores an injected text. Offering the button
+                    // there would look broken; show it only where it works.
+                    if session.remotePlatform != .android {
+                        FloatingControlButton(title: NSLocalizedString("剪贴板", comment: ""),
+                                              symbol: "doc.on.clipboard",
+                                              action: session.sendClipboard)
+                    }
                     if session.privacyScreen.desktopAvailable {
                         FloatingControlButton(
                             title: session.privacyScreen.buttonTitle(at: session.privacyClock),

@@ -2,18 +2,32 @@ import SwiftUI
 
 /// Session controls floating over the video.
 ///
-/// The bottom edge carries the clipboard keys. Above them, each pointer key sits
-/// centred on the seam between two of those keys, so its horizontal position is
-/// derived from the row's width rather than hard-coded. The wheel lives on the
-/// right edge, well above the keys, with a track it slides in while scrolling.
+/// The bottom edge carries the keys the remote platform expects: clipboard keys for
+/// a desktop, navigation keys (back / home / menu) for Android. Above them, each
+/// pointer key sits centred on the seam between two of those keys, so its
+/// horizontal position follows the same divisions. The wheel lives on the right
+/// edge, well above the keys, with a track it slides in while scrolling.
 ///
 /// The pointer icons keep their own navy and blue: templating them would flatten
 /// the highlighted half that tells left from right, which is why they are drawn
 /// at original colour rather than as a tinted symbol.
 struct SessionFunctionBar: View {
+    /// Which set of keys the bottom row shows.
+    enum Layout {
+        case desktop
+        case android
+    }
+
+    private static let desktopSeams: (CGFloat, CGFloat) = (1.0 / 3.0, 2.0 / 3.0)
+    private static let androidSeams: (CGFloat, CGFloat) = (0.25, 0.75)
+
     let mouse: RemoteMouseInput
+    let layout: Layout
     let copy: () -> Void
     let paste: () -> Void
+    let back: () -> Void
+    let home: () -> Void
+    let menu: () -> Void
     let showKeyboard: () -> Void
 
     private static let rowHeight: CGFloat = 64
@@ -38,6 +52,13 @@ struct SessionFunctionBar: View {
     private static let containerHeight: CGFloat =
         rowHeight + wheelLiftAboveRow + wheelTrackHeight
 
+    private var leftSeam: CGFloat {
+        layout == .android ? Self.androidSeams.0 : Self.desktopSeams.0
+    }
+    private var rightSeam: CGFloat {
+        layout == .android ? Self.androidSeams.1 : Self.desktopSeams.1
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
@@ -48,28 +69,40 @@ struct SessionFunctionBar: View {
                     // The UU APK has no copy or paste icon, so those two use SF
                     // Symbols; the keyboard one comes from that APK. No dividers
                     // between the keys.
-                    bottomKey(NSLocalizedString("复制", comment: ""),
-                              systemImage: "doc.on.doc", action: copy)
-                    bottomKey(NSLocalizedString("键盘", comment: ""),
-                              asset: "FunctionKeyKeyboard", action: showKeyboard)
-                    bottomKey(NSLocalizedString("粘贴", comment: ""),
-                              systemImage: "doc.on.clipboard", action: paste)
+                    switch layout {
+                    case .desktop:
+                        bottomKey(NSLocalizedString("复制", comment: ""),
+                                  systemImage: "doc.on.doc", action: copy)
+                        bottomKey(NSLocalizedString("键盘", comment: ""),
+                                  asset: "FunctionKeyKeyboard", action: showKeyboard)
+                        bottomKey(NSLocalizedString("粘贴", comment: ""),
+                                  systemImage: "doc.on.clipboard", action: paste)
+                    case .android:
+                        bottomKey(NSLocalizedString("返回", comment: ""),
+                                  systemImage: "chevron.backward", action: back)
+                        bottomKey(NSLocalizedString("主页", comment: ""),
+                                  systemImage: "house", action: home)
+                        bottomKey(NSLocalizedString("菜单", comment: ""),
+                                  systemImage: "line.3.horizontal", action: menu)
+                        bottomKey(NSLocalizedString("键盘", comment: ""),
+                                  asset: "FunctionKeyKeyboard", action: showKeyboard)
+                    }
                 }
                 .frame(width: width, height: Self.rowHeight)
                 .position(x: width / 2, y: dockTop + Self.rowHeight / 2)
 
-                // Three equal cells put the seams at one third and two thirds,
-                // which is where the pointer keys belong.
+                // The pointer keys straddle the seams of the row below, so their
+                // positions follow however many keys that row has.
                 iconKey("FunctionKeyLeft", label: NSLocalizedString("左键", comment: "")) {
                     click(left: true)
                 }
-                .position(x: width / 3 + Self.iconInsetTowardsCentre,
+                .position(x: width * leftSeam + Self.iconInsetTowardsCentre,
                           y: dockTop - Self.iconLiftAboveRow - Self.iconSize / 2)
 
                 iconKey("FunctionKeyRight", label: NSLocalizedString("右键", comment: "")) {
                     click(left: false)
                 }
-                .position(x: width * 2 / 3 - Self.iconInsetTowardsCentre,
+                .position(x: width * rightSeam - Self.iconInsetTowardsCentre,
                           y: dockTop - Self.iconLiftAboveRow - Self.iconSize / 2)
 
                 wheelKey
