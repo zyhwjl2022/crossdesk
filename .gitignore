@@ -20,3 +20,4 @@ node_modules/
 # Python bytecode left by the build and localization scripts.
 __pycache__/
 *.pyc
+.scratch/
