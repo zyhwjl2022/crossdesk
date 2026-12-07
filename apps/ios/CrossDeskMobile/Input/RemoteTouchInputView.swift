@@ -226,7 +226,16 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
 
     func cancelContacts() {
         guard !contactIDs.isEmpty else { return }
+        // Emit an explicit cancel per live contact. Sending an empty frame only
+        // said "nothing here"; a host tracking held fingers needs to be told to
+        // lift them, or the touches stay down after the surface goes away.
+        var frame: [[NSNumber]] = []
+        for id in contactIDs.values {
+            frame.append([NSNumber(value: id), NSNumber(value: 3),
+                          NSNumber(value: 0.0), NSNumber(value: 0.0)])
+        }
         contactIDs.removeAll()
+        if !frame.isEmpty { sendTouch?(frame) }
         sendTouch?([])
     }
 
@@ -242,6 +251,10 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
                 contactIDs[key] = id
             }
             guard let id = contactIDs[key] else { continue }
+            // A tracked finger keeps reporting even when it slides outside the
+            // picture. Skipping it dropped the `up` that ends the touch, and the
+            // host was left holding a contact that never lifted. Coordinates are
+            // clamped, so the host sees the same finger at the edge.
             let x = min(1, max(0, (p.x - rect.minX) / rect.width))
             let y = min(1, max(0, (p.y - rect.minY) / rect.height))
             frame.append([NSNumber(value: id), NSNumber(value: phase),
@@ -303,8 +316,10 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
             NotificationCenter.default.removeObserver(self, name: UIWindow.didBecomeKeyNotification, object: window)
             NotificationCenter.default.removeObserver(self, name: UIWindow.didResignKeyNotification, object: window)
             resetHardwareInput()
-            cancelContacts()
         }
+        // Also on removal: a view leaving the hierarchy drops any finger it was
+        // still tracking, and the host has to be told to lift it.
+        cancelContacts()
         super.willMove(toWindow: newWindow)
     }
 
