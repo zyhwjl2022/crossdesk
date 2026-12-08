@@ -344,7 +344,7 @@ struct HostPeer::Impl {
     // The first host_information can be queued before the controller's reliable
     // data channel is established. Repeat it briefly so the controller always
     // learns the display list even if the first copy was dropped.
-    if (connected.load() && !remote_id.empty() &&
+    if (ControllerAllowed() && connected.load() && !remote_id.empty() &&
         std::chrono::steady_clock::now() < host_info_retry_until) {
       SendHostInformation();
       // A static screen produces no new capture callbacks; repeat the last
@@ -557,8 +557,9 @@ struct HostPeer::Impl {
         connected = true;
         __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
                             "connected remote=%s", remote_id.c_str());
-        host_info_retry_until =
-            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        if (!trust_required.load())
+          host_info_retry_until =
+              std::chrono::steady_clock::now() + std::chrono::seconds(5);
         BeginTrust();
         if (!trust_required.load()) {
           if (peer && !remote.empty()) {
@@ -689,7 +690,8 @@ struct HostPeer::Impl {
 
   void ResendLastFrame() {
     std::lock_guard<std::mutex> lock(frame_mutex);
-    if (!peer || !has_last_frame || last_frame.empty()) return;
+    if (!ControllerAllowed() || !peer || !has_last_frame || last_frame.empty())
+      return;
     MiniRtcVideoFrame frame{};
     frame.data = reinterpret_cast<const char*>(last_frame.data());
     frame.size = last_frame.size();
