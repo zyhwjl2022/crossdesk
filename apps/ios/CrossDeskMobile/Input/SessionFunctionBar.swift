@@ -132,10 +132,9 @@ struct SessionFunctionBar: View {
             }
         }
         .frame(height: containerHeight)
-        // Desktop keys reach the physical edge. Android keys sit inside the safe
-        // area so the session can reserve exactly that band for them, without
-        // either side having to know the inset.
-        .ignoresSafeArea(edges: layout == .desktop ? .bottom : [])
+        // Both layouts reach the physical edge; the Android keys float over the
+        // bottom of the picture rather than owning a band below it.
+        .ignoresSafeArea(edges: .bottom)
         .environment(\.layoutDirection, .leftToRight)
     }
 
@@ -153,47 +152,67 @@ struct SessionFunctionBar: View {
         .accessibilityLabel(label)
     }
 
+    /// Both kinds are scaled into the same box. A symbol at a given font size
+    /// draws far smaller than a bitmap at that height, so matching font size to
+    /// height left the two rows looking unlike each other. Normalise by what the
+    /// eye sees: the keyboard bitmap is 72x72 with its glyph in a 51x43 middle, so
+    /// it needs a larger frame for its glyph to match a symbol's bounding box.
+    @ViewBuilder
+    private func bottomIcon(systemImage: String?, asset: String?) -> some View {
+        if let systemImage {
+            Image(systemName: systemImage)
+                .resizable()
+                .scaledToFit()
+                .frame(height: Self.symbolIconHeight)
+        } else if let asset {
+            Image(asset)
+                .resizable()
+                .renderingMode(.original)
+                .scaledToFit()
+                .frame(height: Self.assetIconHeight)
+        }
+    }
+
+    @ViewBuilder
     private func bottomKey(_ title: String,
                            systemImage: String? = nil,
                            asset: String? = nil,
                            action: @escaping () -> Void) -> some View {
+        if layout == .android {
+            // The keys float over the picture, so only the artwork takes taps.
+            // The empty space between them falls through to the remote, which is
+            // what keeps a tap near a key from hitting the key instead.
+            ZStack {
+                Button(action: action) {
+                    bottomIcon(systemImage: systemImage, asset: asset)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            desktopKey(title, systemImage: systemImage, asset: asset, action: action)
+        }
+    }
+
+    private func desktopKey(_ title: String,
+                            systemImage: String?,
+                            asset: String?,
+                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                // Both kinds are scaled into the same box. A symbol at a given
-                // font size draws far smaller than a bitmap at that height, so
-                // matching font size to height left the two rows looking unlike
-                // each other.
-                // Normalise by what the eye sees, not by the image frame. The
-                // keyboard bitmap is 72x72 with its glyph in a 51x43 middle, so
-                // a shared frame height would still render it smaller; drawing it
-                // at a larger frame makes its glyph match a symbol's bounding box.
-                Group {
-                    if let systemImage {
-                        Image(systemName: systemImage)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(height: Self.symbolIconHeight)
-                    } else if let asset {
-                        Image(asset)
-                            .resizable()
-                            .renderingMode(.original)
-                            .scaledToFit()
-                            .frame(height: Self.assetIconHeight)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.iconSlotHeight)
+                bottomIcon(systemImage: systemImage, asset: asset)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: Self.iconSlotHeight)
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
-                // Android keys are icons only; the desktop keeps its caption.
-                if layout == .desktop {
-                    Text(title)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.8), radius: 2, y: 0.5)
+                    .lineLimit(1)
+                    .fixedSize()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())

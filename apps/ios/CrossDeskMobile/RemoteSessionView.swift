@@ -106,14 +106,11 @@ struct RemoteSessionView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             GeometryReader { proxy in
-                // Android gives the keys their own band. Shrink the content rect
-                // itself rather than padding the GeometryReader: the video, the
-                // touch mapping and surfaceFrame then all use one extent, which
-                // padding alone did not guarantee.
-                let reserved = session.remotePlatform == .android
-                    ? SessionFunctionBar.androidReservedHeight : 0
-                let content = CGSize(width: proxy.size.width,
-                                     height: max(0, proxy.size.height - reserved))
+                // The picture keeps the whole surface and the Android keys float
+                // over its bottom edge. Reserving a band meant shrinking the video,
+                // and keeping taps aligned with a shrunken picture proved fragile;
+                // the keys instead take hits only on their icons.
+                let content = proxy.size
                 ZStack(alignment: .topLeading) {
                     if let videoRect = RemoteVideoGeometry.aspectFitRect(
                         containerSize: content,
