@@ -96,12 +96,18 @@ struct JavaPlatform final : crossdesk::android_host::HostPlatform {
   void OnControllerRejected(const std::string& device_id,
                             const std::string& reason) override {
     Emit(7, nlohmann::json{{"device_id", device_id}, {"reason", reason}}.dump());
-    // Report only. Dropping an unproven controller disconnected legitimate
-    // sessions whenever a proof message was missed, so the refusal is surfaced
-    // to the UI instead of ending the RTC session.
+    // Mirror the desktop host: an explicitly unproven controller is dropped.
+    // This runs only for a failed proof or an expired challenge window, never
+    // for a controller that is still answering the challenge.
     __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
                         "controller rejected id=%s reason=%s",
                         device_id.c_str(), reason.c_str());
+    if (bridge && bridge->owning_peer && !device_id.empty() &&
+        bridge->owning_peer->Connected()) {
+      const std::string host = bridge->owning_peer->deviceIdBase();
+      MiniRtcDisconnectPeerConnection(bridge->owning_peer->peer(),
+                                      host.c_str(), device_id.c_str());
+    }
   }
   bool TrustRequired() const override {
     return CallBool(trust_required, nullptr);

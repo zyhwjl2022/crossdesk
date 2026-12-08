@@ -160,6 +160,7 @@ struct HostPeer::Impl {
   std::atomic<bool> running{false};
   std::atomic<bool> stopping{false};
   std::atomic<bool> connected{false};
+  std::atomic<bool> trust_allowed{false};
   std::chrono::steady_clock::time_point host_info_retry_until{};
   std::atomic<int> display_width{0};
   std::atomic<int> display_height{0};
@@ -217,6 +218,15 @@ struct HostPeer::Impl {
   void ForgetTrust() {
     std::lock_guard<std::mutex> lock(trust_mutex);
     trust_state.reset();
+    trust_allowed = false;
+  }
+
+  // True once this connection may drive the device. With the restriction off
+  // every controller is allowed; with it on only a controller whose proof
+  // matches the trusted list is.
+  bool ControllerAllowed() const {
+    if (!trust_required.load()) return true;
+    return trust_allowed.load();
   }
 
   void Explain(bool trusted) {
@@ -300,6 +310,7 @@ struct HostPeer::Impl {
         state.device_id = device_id;
         if (trusted && platform->IsTrusted(public_key)) {
           state.gated = false;
+          trust_allowed = true;
         } else if (trusted) {
           state.invalid = true;
           state.reason = "public_key_not_trusted";
@@ -317,6 +328,14 @@ struct HostPeer::Impl {
       platform->OnControllerRejected(remote_id, reason);
       return true;
     }
+    // Proof accepted: release the session exactly like an unrestricted one.
+    trust_allowed = true;
+    host_info_retry_until =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    Explain(true);
+    RequestKeyframe();
+    ResendLastFrame();
+    platform->OnConnection(true, remote_id);
     platform->OnControllerTrusted(public_key, name, device_id);
     return true;
   }
@@ -349,10 +368,13 @@ struct HostPeer::Impl {
       if (state.invalid && state.gated) {
         action = Pending{{}, true, state.reason, false, false};
         state.gated = false;
+        trust_allowed = false;
       } else if (state.verified && !state.gated) {
         action = Pending{{}, false, {}, true, true};
       } else if (!state.invalid && now >= state.deadline && state.gated) {
         action = Pending{{}, true, "proof_timeout", false, false};
+        state.gated = false;
+        trust_allowed = false;
       } else if (!state.invalid && !state.verified && now >= state.next_challenge) {
         state.next_challenge = now + std::chrono::seconds(1);
         action = Pending{state.nonce, false, {}, false, false};
@@ -360,10 +382,13 @@ struct HostPeer::Impl {
     }
     if (!action) return;
     if (action->reject) {
-      // Report only. Tearing the session down on an unproven controller used to
-      // disconnect the user's own paired controller.
+      // Answering, not administering: an unproven controller never gets the
+      // device, but the session itself stays up so nothing is torn down.
       platform->OnControllerRejected(remote_id, action->reason);
+      SendHostInformation();
+      RequestKeyframe();
     } else if (action->ready) {
+      // Verified through HandleTrustMessage; nothing further to release here.
       Explain(true);
     } else if (!action->nonce.empty()) {
       SendTrustChallenge();
@@ -456,6 +481,14 @@ struct HostPeer::Impl {
       case keyboard_state:
       case text_input:
       case touch_frame:
+        // An untrusted controller may watch, but it must not touch the phone.
+        if (!ControllerAllowed()) {
+          static std::atomic<uint64_t> blocked{0};
+          if (++blocked % 50 == 1)
+            __android_log_print(ANDROID_LOG_WARN, "CrossDeskHostInfo",
+                                "input blocked: controller not trusted");
+          return;
+        }
         platform->InjectInput(action);
         return;
       case video_settings: {
@@ -527,10 +560,6 @@ struct HostPeer::Impl {
         host_info_retry_until =
             std::chrono::steady_clock::now() + std::chrono::seconds(5);
         BeginTrust();
-        {
-          std::lock_guard<std::mutex> lock(trust_mutex);
-          if (trust_state) trust_state->gated = false;
-        }
         if (!trust_required.load()) {
           if (peer && !remote.empty()) {
             MiniRtcUpdateVideoSettings(
@@ -544,6 +573,11 @@ struct HostPeer::Impl {
           RequestKeyframe();
           ResendLastFrame();
           platform->OnConnection(true, remote_id);
+        } else {
+          // Same as the desktop host: do not announce a usable session until
+          // the controller proves it owns a trusted key. The media transport is
+          // up, but no input, video or host information is released yet.
+          SendTrustChallenge();
         }
         break;
       case MiniRtcConnectionConnecting:
@@ -907,6 +941,7 @@ void HostPeer::PushFrame(const std::uint8_t* bgra, int width, int height,
   d.last_frame_height = encode_height;
   d.last_frame_timestamp = frame.captured_timestamp;
   d.has_last_frame = true;
+  if (!d.ControllerAllowed()) return;
   const int sent = MiniRtcSendVideoFrame(d.peer, &frame, kDisplayStream);
   if (sent != 0) {
     __android_log_print(ANDROID_LOG_ERROR, "CrossDeskHostVideo",
