@@ -1,42 +1,52 @@
 package cn.zyhwjl.crossdeskhost;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
-/** Minimal host settings: identity, start/stop and capture permission. */
+/** Controlled-side settings, styled like the rest of the mobile app. */
 public final class HostActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
+    private MobileUi ui;
     private TextView status;
-    private TextView identity;
+    private TextView statusDetail;
     private TextView idValue;
     private TextView passwordValue;
-    private Button start;
-    private Button stop;
+    private TextView start;
+    private TextView stop;
     private Switch trustSwitch;
     private HostTrust trust;
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            if (status != null) status.setText(HostService.status);
-            if (identity != null) identity.setText(identityText());
-            if (idValue != null) idValue.setText("ID  " + idPart());
-            if (passwordValue != null) passwordValue.setText("密码  " + passwordPart());
-            if (start != null) start.setEnabled(!HostService.active);
-            if (stop != null) stop.setEnabled(HostService.active);
+            if (status != null) {
+                String text = HostService.status;
+                status.setText(text);
+                status.setTextColor(HostService.active
+                        ? (HostService.connected ? MobileUi.GREEN : MobileUi.BLUE)
+                        : MobileUi.SECONDARY);
+                if (statusDetail != null) statusDetail.setText(detailText());
+            }
+            if (idValue != null) idValue.setText(idPart());
+            if (passwordValue != null) passwordValue.setText(passwordPart());
+            boolean active = HostService.active;
+            if (start != null) start.setVisibility(active ? View.GONE : View.VISIBLE);
+            if (stop != null) stop.setVisibility(active ? View.VISIBLE : View.GONE);
             if (trustSwitch != null && trust != null) trustSwitch.setChecked(trust.required());
             main.postDelayed(this, 1000);
         }
@@ -45,80 +55,74 @@ public final class HostActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        ui = new MobileUi(this);
         trust = new HostTrust(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(20), dp(20), dp(20));
-        root.setBackgroundColor(Color.WHITE);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(MobileUi.BACKGROUND);
+        LinearLayout page = ui.pageColumn(720);
+        page.setPadding(dp(20), dp(8), dp(20), dp(36));
 
-        TextView title = new TextView(this);
-        title.setText("被控端");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
-        title.setTextColor(Color.BLACK);
-        root.addView(title);
+        LinearLayout toolbar = ui.row();
+        toolbar.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(48)));
+        toolbar.addView(ui.iconButton("back", "返回", this::finish), ui.size(40, 40));
+        TextView title = ui.text("被控端", 20, true);
+        title.setGravity(Gravity.CENTER);
+        toolbar.addView(title, new LinearLayout.LayoutParams(0, -1, 1));
+        toolbar.addView(new View(this), ui.size(40, 1));
+        page.addView(toolbar);
 
-        TextView hint = new TextView(this);
-        hint.setText("开启后本机作为 CrossDesk 被控端，等待控制端通过设备 ID 连接。需要 root 注入输入。");
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        hint.setTextColor(Color.DKGRAY);
-        hint.setPadding(0, dp(8), 0, dp(16));
-        root.addView(hint);
+        // Live state card: the first thing the user looks at.
+        LinearLayout statusCard = ui.column();
+        statusCard.setPadding(dp(18), dp(16), dp(18), dp(16));
+        ui.card(statusCard, 22);
+        LinearLayout statusRow = ui.row();
+        status = ui.text(HostService.status, 19, true);
+        statusRow.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        statusDetail = ui.text("", 12, false);
+        statusDetail.setTextColor(MobileUi.SECONDARY);
+        statusDetail.setGravity(Gravity.END);
+        statusRow.addView(statusDetail);
+        statusCard.addView(statusRow);
+        TextView hint = ui.text(
+                "开启后本机作为 CrossDesk 被控端。root 负责采集与输入，锁屏时也能保持连接。",
+                13, false);
+        hint.setTextColor(MobileUi.SECONDARY);
+        hint.setPadding(0, dp(8), 0, 0);
+        hint.setLineSpacing(dp(3), 1f);
+        statusCard.addView(hint);
+        page.addView(statusCard);
+        ui.gap(page, 18);
 
-        status = new TextView(this);
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        status.setTextColor(Color.BLACK);
-        status.setPadding(0, dp(4), 0, dp(4));
-        root.addView(status);
+        // Connection credentials.
+        page.addView(sectionLabel("连接信息"));
+        LinearLayout identityCard = ui.column();
+        ui.card(identityCard, 22);
+        idValue = credentialRow(identityCard, "ID", true);
+        ui.divider(identityCard);
+        passwordValue = credentialRow(identityCard, "密码", false);
+        page.addView(identityCard);
+        ui.gap(page, 18);
 
-        identity = new TextView(this);
-        identity.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        identity.setTextColor(Color.DKGRAY);
-        identity.setPadding(0, dp(4), 0, dp(12));
-        identity.setTextIsSelectable(true);
-        root.addView(identity);
-
-        LinearLayout idRow = new LinearLayout(this);
-        idRow.setOrientation(LinearLayout.HORIZONTAL);
-        idRow.setGravity(Gravity.CENTER_VERTICAL);
-        idValue = new TextView(this);
-        idValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        idValue.setTextColor(Color.BLACK);
-        idValue.setTextIsSelectable(true);
-        idRow.addView(idValue, new LinearLayout.LayoutParams(0, -2, 1));
-        Button copyId = new Button(this);
-        copyId.setText("复制 ID");
-        copyId.setOnClickListener(v -> copy(idValue.getText().toString()));
-        idRow.addView(copyId);
-        root.addView(idRow);
-
-        LinearLayout passwordRow = new LinearLayout(this);
-        passwordRow.setOrientation(LinearLayout.HORIZONTAL);
-        passwordRow.setGravity(Gravity.CENTER_VERTICAL);
-        passwordValue = new TextView(this);
-        passwordValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        passwordValue.setTextColor(Color.BLACK);
-        passwordValue.setTextIsSelectable(true);
-        passwordRow.addView(passwordValue, new LinearLayout.LayoutParams(0, -2, 1));
-        Button copyPassword = new Button(this);
-        copyPassword.setText("复制密码");
-        copyPassword.setOnClickListener(v -> copy(passwordValue.getText().toString()));
-        passwordRow.addView(copyPassword);
-        root.addView(passwordRow);
-
-        LinearLayout trustRow = new LinearLayout(this);
-        trustRow.setGravity(Gravity.CENTER_VERTICAL);
-        trustRow.setPadding(0, dp(12), 0, dp(4));
-        TextView trustLabel = new TextView(this);
-        trustLabel.setText("仅允许可信设备控制");
-        trustLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        trustLabel.setTextColor(Color.BLACK);
-        trustRow.addView(trustLabel, new LinearLayout.LayoutParams(0, -2, 1));
+        // Trust policy.
+        page.addView(sectionLabel("安全"));
+        LinearLayout trustCard = ui.column();
+        ui.card(trustCard, 22);
+        LinearLayout trustRow = ui.row();
+        trustRow.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout trustText = ui.column();
+        trustText.addView(ui.text("仅允许可信设备控制", 16, false));
+        TextView trustHint = ui.text("未通过配对验证的控制端无法连接", 12, false);
+        trustHint.setTextColor(MobileUi.SECONDARY);
+        trustHint.setPadding(0, dp(3), 0, 0);
+        trustText.addView(trustHint);
+        trustRow.addView(trustText, new LinearLayout.LayoutParams(0, -2, 1));
         trustSwitch = new Switch(this);
+        trustSwitch.setContentDescription("仅允许可信设备控制");
         trustSwitch.setChecked(trust.required());
         trustSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (checked && trust.list().isEmpty()) {
                 button.setChecked(false);
-                new android.app.AlertDialog.Builder(this)
+                new AlertDialog.Builder(this)
                         .setTitle("还没有可信设备")
                         .setMessage("打开后，列表为空会拒绝所有控制端。请先在“管理可信设备”导入控制端配对信息。")
                         .setNegativeButton("取消", null)
@@ -129,28 +133,73 @@ public final class HostActivity extends Activity {
             applyTrust(checked);
         });
         trustRow.addView(trustSwitch);
-        root.addView(trustRow);
-
-        Button manageTrust = new Button(this);
-        manageTrust.setText("管理可信设备");
-        manageTrust.setOnClickListener(v ->
+        trustCard.addView(trustRow);
+        ui.divider(trustCard);
+        TextView manage = ui.action("管理可信设备", MobileUi.BLUE, () ->
                 startActivity(new Intent(this, TrustedDevicesActivity.class)));
-        root.addView(manageTrust);
+        manage.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        manage.setTypeface(Typeface.DEFAULT);
+        manage.setPadding(dp(16), 0, dp(16), 0);
+        trustCard.addView(manage, ui.size(-1, 50));
+        page.addView(trustCard);
+        ui.gap(page, 26);
 
-        start = new Button(this);
-        start.setText("开启被控");
-        start.setOnClickListener(v -> HostService.start(this));
-        root.addView(start);
+        start = ui.primary("开启被控", () -> HostService.start(this));
+        page.addView(start, ui.size(-1, 50));
 
-        stop = new Button(this);
-        stop.setText("停止被控");
-        stop.setOnClickListener(v -> HostService.stop(this));
-        root.addView(stop);
+        stop = ui.action("停止被控", MobileUi.RED, () -> HostService.stop(this));
+        stop.setBackground(ui.background(Color.WHITE, 12));
+        stop.setVisibility(View.GONE);
+        LinearLayout.LayoutParams stopParams = ui.size(-1, 50);
+        stopParams.topMargin = dp(12);
+        page.addView(stop, stopParams);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.addView(root, new ScrollView.LayoutParams(
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.addView(page, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(scroll);
+        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+        main.post(refresh);
+    }
+
+    private LinearLayout sectionLabel(String text) {
+        LinearLayout holder = ui.column();
+        TextView label = ui.text(text, 13, true);
+        label.setTextColor(MobileUi.SECONDARY);
+        label.setPadding(dp(4), 0, 0, dp(8));
+        holder.addView(label);
+        return holder;
+    }
+
+    private TextView credentialRow(LinearLayout card, String label, boolean id) {
+        LinearLayout row = ui.row();
+        row.setPadding(dp(16), dp(12), dp(10), dp(12));
+        TextView caption = ui.text(label, 13, false);
+        caption.setTextColor(MobileUi.SECONDARY);
+        caption.setMinWidth(dp(52));
+        row.addView(caption);
+        TextView value = ui.text("", 17, true);
+        value.setTypeface(Typeface.MONOSPACE);
+        value.setTextIsSelectable(true);
+        value.setSingleLine(true);
+        value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(value, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView copy = ui.text("复制", 14, true);
+        copy.setTextColor(MobileUi.BLUE);
+        copy.setGravity(Gravity.CENTER);
+        copy.setPadding(dp(10), 0, dp(10), 0);
+        copy.setOnClickListener(v -> copy(value.getText().toString()));
+        row.addView(copy, ui.size(-2, 40));
+        card.addView(row);
+        return value;
+    }
+
+    private String detailText() {
+        if (!HostService.active) return "未运行";
+        if (HostService.connected) return "已连接";
+        return "等待控制端";
     }
 
     @Override
@@ -169,12 +218,6 @@ public final class HostActivity extends Activity {
         trust.setRequired(enabled);
         if (trustSwitch != null && trustSwitch.isChecked() != enabled) trustSwitch.setChecked(enabled);
         HostService.refreshTrustPolicy();
-    }
-
-    private String identityText() {
-        String value = HostService.identity;
-        if (value.isEmpty()) return "尚未登录";
-        return "ID " + idPart() + "　密码 " + passwordPart();
     }
 
     private String idPart() {
