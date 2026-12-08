@@ -271,6 +271,11 @@ struct HostPeer::Impl {
     if (peer) {
       MiniRtcSendReliableDataFrame(peer, challenge.data(), challenge.size(),
                                    kControlStream);
+      // The reliable control channel is shared with audio/ICE traffic; send the
+      // same challenge unreliably as well so a controller whose reliable
+      // callback is not wired still sees the nonce.
+      MiniRtcSendDataFrame(peer, challenge.data(), challenge.size(),
+                           kControlStream);
     }
   }
 
