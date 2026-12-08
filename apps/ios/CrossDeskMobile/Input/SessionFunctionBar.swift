@@ -37,6 +37,8 @@ struct SessionFunctionBar: View {
     private static let desktopRowHeight: CGFloat = 64
     /// Android shows icons only, so its row is just the icon slot plus padding.
     private static let androidRowHeight: CGFloat = androidReservedHeight
+    /// Touch target around each Android key's artwork.
+    private static let androidKeyTouchSize: CGFloat = 44
     private static let iconSize: CGFloat = 52
     /// Fixed box both bottom icons are scaled into, so a symbol and a bitmap end
     /// up the same visual size.
@@ -191,6 +193,13 @@ struct SessionFunctionBar: View {
             // remote stopped receiving taps altogether.
             Button(action: action) {
                 bottomIcon(systemImage: systemImage, asset: asset)
+                    // A minimum touch target around the artwork. The glyph itself
+                    // is only about 20 pt, which is far too small to aim at; 44 pt
+                    // is the usual minimum and stays well inside the cell, so the
+                    // gaps still reach the remote.
+                    .frame(width: Self.androidKeyTouchSize,
+                           height: Self.androidKeyTouchSize)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(title)
