@@ -106,9 +106,17 @@ struct RemoteSessionView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             GeometryReader { proxy in
+                // Android gives the keys their own band. Shrink the content rect
+                // itself rather than padding the GeometryReader: the video, the
+                // touch mapping and surfaceFrame then all use one extent, which
+                // padding alone did not guarantee.
+                let reserved = session.remotePlatform == .android
+                    ? SessionFunctionBar.androidReservedHeight : 0
+                let content = CGSize(width: proxy.size.width,
+                                     height: max(0, proxy.size.height - reserved))
                 ZStack(alignment: .topLeading) {
                     if let videoRect = RemoteVideoGeometry.aspectFitRect(
-                        containerSize: proxy.size,
+                        containerSize: content,
                         videoSize: session.displayGeometrySize
                     ) {
                         ZStack(alignment: .topLeading) {
@@ -195,14 +203,17 @@ struct RemoteSessionView: View {
                                                        deltaX: dx, deltaY: dy)
                         }
                     )
-                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .frame(width: content.width, height: content.height)
                     .allowsHitTesting(!gameActive && session.pixelBuffer != nil)
 
                 }
-                .frame(width: proxy.size.width, height: proxy.size.height)
+                .frame(width: content.width, height: content.height)
                 .clipped()
-                .onAppear { surfaceFrame = proxy.frame(in: .global) }
-                .onValueChange(of: proxy.frame(in: .global)) { surfaceFrame = $0 }
+                .onAppear { surfaceFrame = CGRect(origin: proxy.frame(in: .global).origin,
+                                                  size: content) }
+                .onValueChange(of: proxy.frame(in: .global)) { frame in
+                    surfaceFrame = CGRect(origin: frame.origin, size: content)
+                }
             }
             // Remote pointer coordinates are measured from the left edge of the video.
             .environment(\.layoutDirection, .leftToRight)
@@ -210,12 +221,6 @@ struct RemoteSessionView: View {
             // Floating controls still use the safe area around the display cutout.
             .ignoresSafeArea(.container, edges: videoEdges)
             .ignoresSafeArea(.keyboard)
-            // Android keys must not cover the picture: shrink the surface by the
-            // bar's height so the video, the touch mapping and the keys each own
-            // their own band. Desktop keeps the keys floating over the video.
-            .padding(.bottom,
-                     session.remotePlatform == .android
-                        ? SessionFunctionBar.androidReservedHeight : 0)
             .transaction { transaction in
                 transaction.animation = nil
                 transaction.disablesAnimations = true
