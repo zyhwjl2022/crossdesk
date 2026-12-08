@@ -271,6 +271,7 @@ final class HostInjector {
             case 0xA6: return KeyEvent.KEYCODE_BACK;
             case 0xAC: return KeyEvent.KEYCODE_HOME;
             case 0x5D: return KeyEvent.KEYCODE_APP_SWITCH;
+            case 0x5F: return KeyEvent.KEYCODE_POWER;
             default: return 0;
         }
     }
