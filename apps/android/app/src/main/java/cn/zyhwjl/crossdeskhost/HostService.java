@@ -57,13 +57,13 @@ public final class HostService extends Service implements HostPeer.Listener,
                 // Recreate the helper only when it died or stopped producing frames
                 // after it had already delivered some. A brand-new connection has
                 // no frames yet, so that case must not trigger a restart.
-                final long now = System.currentTimeMillis();
+                // Never restart capture because the screen is static: SurfaceFlinger
+                // only produces frames on change, so "no new frame" is normal and
+                // restarting here tears down the peer a controller is waiting on.
+                // Only a helper that exited needs replacement.
                 final boolean helperDown = root == null || !root.ready();
-                final boolean framesStalled = lastRootFrameAt > 0 &&
-                        now - lastRootFrameAt > 15000;
-                if (helperDown || framesStalled) {
-                    Log.w("CrossDeskHost", "root helper stale (down=" + helperDown +
-                            ", stalled=" + framesStalled + "), restarting");
+                if (helperDown) {
+                    Log.w("CrossDeskHost", "root helper down, restarting");
                     ensureRoot(true);
                 }
             } catch (Exception ignored) { }
@@ -134,7 +134,12 @@ public final class HostService extends Service implements HostPeer.Listener,
         return START_STICKY;
     }
 
-    private void ensurePeer() {
+    // onStartCommand can arrive twice in quick succession (boot receiver and the
+    // Magisk watchdog). Without this lock both calls create a peer, the second
+    // one replaces the field and the controller stays attached to the orphan.
+    private synchronized void ensurePeer() {
+        Log.i("CrossDeskHost", "ensurePeer pid=" + android.os.Process.myPid() +
+                " existing=" + (peer != null));
         if (peer != null) return;
         try {
             File logs = new File(getNoBackupFilesDir(), "host-logs");
@@ -171,6 +176,7 @@ public final class HostService extends Service implements HostPeer.Listener,
                 return;
             }
             peer = created;
+            Log.i("CrossDeskHost", "peer created id=" + created.deviceId());
             created.setTrustPolicy(trust.required());
             status = "等待控制端连接";
             trustTicker.removeCallbacks(trustTick);

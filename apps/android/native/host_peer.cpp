@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include <unistd.h>
+
 #include <display_resolution.h>
 #include <preview_subscription.h>
 #include <libyuv.h>
@@ -158,6 +160,7 @@ struct HostPeer::Impl {
   std::atomic<bool> running{false};
   std::atomic<bool> stopping{false};
   std::atomic<bool> connected{false};
+  std::chrono::steady_clock::time_point host_info_retry_until{};
   std::atomic<int> display_width{0};
   std::atomic<int> display_height{0};
   std::atomic<int> display_density{0};
@@ -166,6 +169,11 @@ struct HostPeer::Impl {
   std::mutex frame_mutex;
   std::vector<std::uint8_t> nv12;
   std::vector<std::uint8_t> nv12_crop;
+  std::vector<std::uint8_t> last_frame;
+  int last_frame_width = 0;
+  int last_frame_height = 0;
+  int64_t last_frame_timestamp = 0;
+  bool has_last_frame = false;
 
   // Controller trust mirrors the desktop host: the controller must prove
   // possession of its device key within 10 s, and the proof is only accepted
@@ -312,6 +320,16 @@ struct HostPeer::Impl {
   }
 
   void Tick() {
+    // The first host_information can be queued before the controller's reliable
+    // data channel is established. Repeat it briefly so the controller always
+    // learns the display list even if the first copy was dropped.
+    if (connected.load() && !remote_id.empty() &&
+        std::chrono::steady_clock::now() < host_info_retry_until) {
+      SendHostInformation();
+      // A static screen produces no new capture callbacks; repeat the last
+      // picture once a second until the controller has something to decode.
+      ResendLastFrame();
+    }
     if (!trust_required.load()) return;
     struct Pending {
       std::string nonce;
@@ -392,14 +410,19 @@ struct HostPeer::Impl {
       }
     }
     auto document = json::parse(message, nullptr, false);
-    if (document.is_object()) {
-      document["device_trust_version"] = 1;
-      document["host_info"]["trust_required"] = required;
-      document["host_info"]["trusted"] = trusted;
-      SendControl(document.dump());
-      return;
-    }
-    SendControl(message);
+    const std::string payload =
+        document.is_object() ? [&] {
+          document["device_trust_version"] = 1;
+          document["host_info"]["trust_required"] = required;
+          document["host_info"]["trusted"] = trusted;
+          return document.dump();
+        }() : message;
+    const int sent = MiniRtcSendReliableDataFrameToPeer(
+        peer, payload.data(), payload.size(), kControlStream, remote_id.data(),
+        remote_id.size());
+    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
+                        "host info to %s len=%zu sent=%d", remote_id.c_str(),
+                        payload.size(), sent);
   }
 
   void SendPrivacyStatus() {
@@ -494,10 +517,23 @@ struct HostPeer::Impl {
       case MiniRtcConnectionConnected:
         remote_id = remote;
         connected = true;
+        __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
+                            "connected remote=%s", remote_id.c_str());
+        host_info_retry_until =
+            std::chrono::steady_clock::now() + std::chrono::seconds(5);
         BeginTrust();
         if (!trust_required.load()) {
+          if (peer && !remote.empty()) {
+            MiniRtcUpdateVideoSettings(
+                peer, remote.data(), remote.size(), MiniRtcVideoQualityMedium, 30,
+                MiniRtcVideoDegradationPreference::Balanced);
+            MiniRtcUpdateVideoBitrateLimit(peer, remote.data(), remote.size(),
+                                           2000000);
+            MiniRtcSetVideoSendPaused(peer, remote.data(), remote.size(), false);
+          }
           SendHostInformation();
           RequestKeyframe();
+          ResendLastFrame();
           platform->OnConnection(true, remote_id);
         }
         break;
@@ -517,14 +553,19 @@ struct HostPeer::Impl {
 
   void OnData(const char* data, size_t size, const char* remote,
               size_t remote_size) {
+    try {
     if (!data || !size || size > 512 * 1024) return;
     // Device-trust messages are not RemoteActions; relay them to the platform,
     // which forwards them back through our own input callback (the reader only
     // listens for input) and from there into HandleTrustMessage.
     if (size < 512 && std::memchr(data, 'd', size)) {
       const auto trust = json::parse(data, data + size, nullptr, false);
-      if (trust.is_object()) {
-        const auto type = trust.value("type", std::string());
+      // RemoteActions carry a numeric "type"; only string types can be trust
+      // messages. Calling value("type", string) on a number throws and used to
+      // abort the whole host process when a controller connected.
+      if (trust.is_object() && trust.contains("type") &&
+          trust["type"].is_string()) {
+        const auto type = trust["type"].get<std::string>();
         if (type == "device_trust_proof" || type == "device_trust_challenge") {
           platform->ForwardTrustMessage(std::string(data, size));
           return;
@@ -547,13 +588,27 @@ struct HostPeer::Impl {
     }
     HandleAction(action);
     FreeRemoteAction(action);
+    } catch (const std::exception& error) {
+      __android_log_print(ANDROID_LOG_ERROR, "CrossDeskHost",
+                          "data callback rejected message: %s", error.what());
+    } catch (...) {
+      __android_log_print(ANDROID_LOG_ERROR, "CrossDeskHost",
+                          "data callback rejected unknown message");
+    }
   }
 
   void HandlePreview(const nlohmann::json& message, const char* remote,
                      size_t remote_size) {
     if (!peer || !remote || !remote_size) return;
     const auto subscription = crossdesk::PreviewSubscription::Parse(message);
-    if (!subscription) return;
+    if (!subscription) {
+      __android_log_print(ANDROID_LOG_WARN, "CrossDeskHostInfo",
+                          "preview parse rejected");
+      return;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
+                        "preview fps=%d rate=%d quality=%d", subscription->fps,
+                        subscription->frame_rate, subscription->quality);
     const std::string peer_id(remote, remote_size);
     bool accepted = true;
     if (subscription->fps > 0) {
@@ -571,11 +626,14 @@ struct HostPeer::Impl {
     if (accepted) {
       accepted = MiniRtcSetVideoSendPaused(peer, peer_id.data(), peer_id.size(),
                                            subscription->fps == 0) == 0;
+      if (accepted && subscription->fps > 0) ResendLastFrame();
     }
     if (accepted && subscription->frame_rate > 0) {
       preview_fps = std::clamp(subscription->frame_rate, 1, 60);
       platform->SetCaptureFrameRate(preview_fps.load());
     }
+    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
+                        "preview accepted=%d", accepted ? 1 : 0);
     const auto reply = nlohmann::json{{"type", "deskhub_preview_status"},
                                       {"version", subscription->version},
                                       {"request_id", subscription->request_id},
@@ -586,8 +644,23 @@ struct HostPeer::Impl {
                                        peer_id.size());
   }
 
+  void ResendLastFrame() {
+    std::lock_guard<std::mutex> lock(frame_mutex);
+    if (!peer || !has_last_frame || last_frame.empty()) return;
+    MiniRtcVideoFrame frame{};
+    frame.data = reinterpret_cast<const char*>(last_frame.data());
+    frame.size = last_frame.size();
+    frame.width = static_cast<uint32_t>(last_frame_width);
+    frame.height = static_cast<uint32_t>(last_frame_height);
+    // The stored picture may be older than the cadence window; stamp the resend
+    // with the current clock so the encoder queue accepts it.
+    frame.captured_timestamp = MiniRtcGetSystemTimeMicros(peer);
+    MiniRtcSendVideoFrame(peer, &frame, kDisplayStream);
+  }
+
   void RequestKeyframe() {
     if (peer) MiniRtcRequestVideoKeyFrame(peer, kDisplayStream);
+    ResendLastFrame();
   }
 
   // Encode size follows the physical display aspect ratio. The mirror surface
@@ -715,6 +788,8 @@ HostPeer::~HostPeer() { Stop(); }
 
 int HostPeer::Start() {
   if (!impl_ || impl_->peer) return -1;
+  __android_log_print(ANDROID_LOG_INFO, "CrossDeskHost",
+                      "HostPeer::Start pid=%d", static_cast<int>(getpid()));
   auto& d = *impl_;
   d.stopping = false;
 
@@ -723,7 +798,7 @@ int HostPeer::Start() {
   }
   // MiniRTC's own log carries no credentials (peer ids only); keep it so the
   // encoder/negotiation failures can be diagnosed on the device.
-  MiniRtcConfigureLogging(MiniRtcLogInfo, nullptr, nullptr);
+  MiniRtcConfigureLogging(MiniRtcLogDebug, nullptr, nullptr);
 
   MiniRtcParams params{};
   std::snprintf(params.signal_server_ip, sizeof(params.signal_server_ip), "%s",
@@ -816,6 +891,13 @@ void HostPeer::PushFrame(const std::uint8_t* bgra, int width, int height,
   frame.height = static_cast<uint32_t>(encode_height);
   frame.captured_timestamp =
       captured_micros ? captured_micros : MiniRtcGetSystemTimeMicros(d.peer);
+  d.last_frame.assign(reinterpret_cast<const std::uint8_t*>(frame.data),
+                      reinterpret_cast<const std::uint8_t*>(frame.data) +
+                          frame.size);
+  d.last_frame_width = encode_width;
+  d.last_frame_height = encode_height;
+  d.last_frame_timestamp = frame.captured_timestamp;
+  d.has_last_frame = true;
   const int sent = MiniRtcSendVideoFrame(d.peer, &frame, kDisplayStream);
   if (sent != 0) {
     __android_log_print(ANDROID_LOG_ERROR, "CrossDeskHostVideo",
