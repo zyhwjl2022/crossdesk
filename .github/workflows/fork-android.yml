@@ -249,6 +249,10 @@ jobs:
 
       - name: Build arm64 APKs
         working-directory: apps/android
+        env:
+          # Maven Central answers 429 for shared runner IPs; its default is a
+          # handful of quick retries, which is not enough to ride that out.
+          GRADLE_OPTS: "-Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=2000"
         run: |
           ./gradlew --no-daemon --stacktrace \
             -PcrossdeskVersionName="${ANDROID_VERSION_NAME}" \
