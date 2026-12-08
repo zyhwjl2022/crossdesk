@@ -439,3 +439,6 @@
 "主页" = "Ana sayfa";
 "菜单" = "Menü";
 "电源" = "Güç";
+"设备信任诊断" = "Cihaz güveni tanılama";
+"暂无记录。连接一次被控端后返回查看。" = "Kayıt yok. Bir ana bilgisayara bağlanıp geri dönün.";
+"清除记录" = "Kayıtları temizle";

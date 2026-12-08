@@ -287,6 +287,16 @@ std::string BaseIdentity(const std::string &identity) {
                                         : identity.substr(0, separator);
 }
 
+/// Temporary trust diagnostics. Written to UserDefaults so the app can show them
+/// on screen: a sideloaded build has no usable device console.
+static void RecordTrustDiagnostic(NSString *line) {
+  NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithArray:
+      [[NSUserDefaults standardUserDefaults] arrayForKey:@"CrossDeskTrustDiagnostics"] ?: @[]];
+  [lines addObject:[NSString stringWithFormat:@"%@" , line]];
+  while (lines.count > 24) [lines removeObjectAtIndex:0];
+  [[NSUserDefaults standardUserDefaults] setObject:lines forKey:@"CrossDeskTrustDiagnostics"];
+}
+
 std::string MouseJSON(float x, float y, int wheel, int flag) {
   RemoteAction action{};
   action.type = ControlType::mouse;
@@ -722,6 +732,10 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
     if (load_status == errSecSuccess) {
       self->_state->identity_with_password = cached.UTF8String;
       self->_state->identity_base = BaseIdentity(self->_state->identity_with_password);
+      RecordTrustDiagnostic([NSString stringWithFormat:@"identity ok base=%@ passlen=%lu",
+          self->_state->identity_base.empty()
+              ? @"<EMPTY>" : [NSString stringWithUTF8String:self->_state->identity_base.c_str()],
+          (unsigned long)self->_state->identity_with_password.size()]);
     } else if (load_status != errSecItemNotFound) {
       [self reportIdentityStorageStatus:load_status];
       // Locked/unavailable Keychain is not the same as a missing identity.
@@ -1978,15 +1992,31 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   // a paired controller is not rejected for a challenge it never saw.
   if (DeviceTrustIdentity::IsChallenge(std::string_view(data, size))) {
     const std::string challenge(data, size);
+    {
+      NSString *src = sourceID ? [[NSString alloc] initWithBytes:sourceID
+                                                          length:sourceIDSize
+                                                        encoding:NSUTF8StringEncoding] : nil;
+      RecordTrustDiagnostic([NSString stringWithFormat:@"challenge src=%@ bytes=%zu",
+          src ?: @"<null>", size]);
+    }
     const uint64_t trust_generation = generation;
     dispatch_async(_rtcQueue, ^{
       if (![self isControllerGenerationActive:trust_generation] ||
           !self->_state->controller_peer || !self->_state->trust) return;
       auto proof = self->_state->trust->ChallengeResponse(
           challenge, self->_state->identity_base, "CrossDesk iOS");
-      if (proof && !proof->empty())
-        MiniRtcSendReliableDataFrame(self->_state->controller_peer, proof->data(),
-                                     proof->size(), kControlStream);
+      if (proof && !proof->empty()) {
+        const int sent = MiniRtcSendReliableDataFrame(self->_state->controller_peer,
+            proof->data(), proof->size(), kControlStream);
+        // rc is submission only; MiniRTC is explicit that zero is not a
+        // delivery acknowledgment.
+        RecordTrustDiagnostic([NSString stringWithFormat:@"proof submit bytes=%zu rc=%d",
+            proof->size(), sent]);
+      } else {
+        RecordTrustDiagnostic([NSString stringWithFormat:
+            @"proof EMPTY (nullopt=%d) base_len=%zu",
+            proof.has_value() ? 0 : 1, self->_state->identity_base.size()]);
+      }
     });
     return;
   }

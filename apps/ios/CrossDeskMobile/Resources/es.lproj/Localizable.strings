@@ -439,3 +439,6 @@
 "主页" = "Inicio";
 "菜单" = "Menú";
 "电源" = "Encendido";
+"设备信任诊断" = "Diagnóstico de confianza";
+"暂无记录。连接一次被控端后返回查看。" = "Sin registros. Conéctese a un equipo y vuelva.";
+"清除记录" = "Borrar registros";
