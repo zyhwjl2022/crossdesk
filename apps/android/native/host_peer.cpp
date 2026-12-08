@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -158,9 +159,13 @@ struct HostPeer::Impl {
   std::string local_id;
   std::string remote_id;
   std::atomic<bool> running{false};
+  std::thread ticker;
+  std::thread trust_watchdog;
+  std::atomic<uint64_t> trust_generation{0};
   std::atomic<bool> stopping{false};
   std::atomic<bool> connected{false};
   std::atomic<bool> trust_allowed{false};
+  std::chrono::steady_clock::time_point connection_since{};
   std::chrono::steady_clock::time_point host_info_retry_until{};
   std::atomic<int> display_width{0};
   std::atomic<int> display_height{0};
@@ -330,6 +335,14 @@ struct HostPeer::Impl {
     }
     // Proof accepted: release the session exactly like an unrestricted one.
     trust_allowed = true;
+    if (peer && !remote_id.empty()) {
+      MiniRtcUpdateVideoSettings(peer, remote_id.data(), remote_id.size(),
+                                 MiniRtcVideoQualityMedium, 30,
+                                 MiniRtcVideoDegradationPreference::Balanced);
+      MiniRtcUpdateVideoBitrateLimit(peer, remote_id.data(), remote_id.size(),
+                                     2000000);
+      MiniRtcSetVideoSendPaused(peer, remote_id.data(), remote_id.size(), false);
+    }
     host_info_retry_until =
         std::chrono::steady_clock::now() + std::chrono::seconds(5);
     Explain(true);
@@ -365,17 +378,15 @@ struct HostPeer::Impl {
       if (!trust_state) return;
       auto& state = *trust_state;
       const auto now = std::chrono::steady_clock::now();
-      if (state.invalid && state.gated) {
+      if (state.invalid) {
         action = Pending{{}, true, state.reason, false, false};
-        state.gated = false;
         trust_allowed = false;
-      } else if (state.verified && !state.gated) {
+      } else if (state.verified) {
         action = Pending{{}, false, {}, true, true};
-      } else if (!state.invalid && now >= state.deadline && state.gated) {
+      } else if (now - connection_since >= std::chrono::seconds(10)) {
         action = Pending{{}, true, "proof_timeout", false, false};
-        state.gated = false;
         trust_allowed = false;
-      } else if (!state.invalid && !state.verified && now >= state.next_challenge) {
+      } else if (now >= state.next_challenge) {
         state.next_challenge = now + std::chrono::seconds(1);
         action = Pending{state.nonce, false, {}, false, false};
       }
@@ -554,13 +565,29 @@ struct HostPeer::Impl {
         // verdict of the previous controller.
         ForgetTrust();
         remote_id = remote;
-        connected = true;
+        // Anchor the proof window to the connection, not to BeginTrust: a
+        // repeated Connected notification must not extend it forever.
+        if (!connected.exchange(true))
+          connection_since = std::chrono::steady_clock::now();
         __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
                             "connected remote=%s", remote_id.c_str());
         if (!trust_required.load())
           host_info_retry_until =
               std::chrono::steady_clock::now() + std::chrono::seconds(5);
         BeginTrust();
+        if (trust_required.load()) {
+          // Independent watchdog: a blocked ticker or a frozen UI thread must
+          // not leave an unproven controller connected.
+          const uint64_t generation = ++trust_generation;
+          if (trust_watchdog.joinable()) trust_watchdog.join();
+          trust_watchdog = std::thread([&d = *this, generation]() {
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+            if (!d.running.load() || d.trust_generation.load() != generation ||
+                d.trust_allowed.load() || !d.trust_required.load())
+              return;
+            d.platform->OnControllerRejected(d.remote_id, "proof_timeout");
+          });
+        }
         if (!trust_required.load()) {
           if (peer && !remote.empty()) {
             MiniRtcUpdateVideoSettings(
@@ -578,6 +605,11 @@ struct HostPeer::Impl {
           // Same as the desktop host: do not announce a usable session until
           // the controller proves it owns a trusted key. The media transport is
           // up, but no input, video or host information is released yet.
+          if (peer && !remote.empty()) {
+            // Hard gate: the pacer must not emit a single video packet even if
+            // a frame path is reached before the proof.
+            MiniRtcSetVideoSendPaused(peer, remote.data(), remote.size(), true);
+          }
           SendTrustChallenge();
         }
         break;
@@ -643,6 +675,8 @@ struct HostPeer::Impl {
 
   void HandlePreview(const nlohmann::json& message, const char* remote,
                      size_t remote_size) {
+    // A preview subscription must not unpause video for an unproven controller.
+    if (!ControllerAllowed()) return;
     if (!peer || !remote || !remote_size) return;
     const auto subscription = crossdesk::PreviewSubscription::Parse(message);
     if (!subscription) {
@@ -888,6 +922,14 @@ int HostPeer::Start() {
     return -1;
   }
   d.running = true;
+  // Trust windows and the static-picture retry must advance even when the
+  // Android UI thread is frozen in the background.
+  d.ticker = std::thread([&d]() {
+    while (d.running.load()) {
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+      if (d.running.load()) d.Tick();
+    }
+  });
   return 0;
 }
 
@@ -896,6 +938,8 @@ void HostPeer::Stop() {
   auto& d = *impl_;
   d.stopping = true;
   d.running = false;
+  if (d.ticker.joinable()) d.ticker.join();
+  if (d.trust_watchdog.joinable()) d.trust_watchdog.join();
   if (d.peer) MiniRtcDestroyPeer(&d.peer);
   d.remote_id.clear();
   d.connected = false;
