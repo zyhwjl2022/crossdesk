@@ -260,14 +260,15 @@ struct HostPeer::Impl {
   }
 
   void SendTrustChallenge() {
-    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                        "trust challenge to %s", remote_id.c_str());
     std::string nonce;
     {
       std::lock_guard<std::mutex> lock(trust_mutex);
       if (!trust_state) return;
       nonce = trust_state->nonce;
     }
+    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
+                        "trust challenge to %s nonce_len=%zu",
+                        remote_id.c_str(), nonce.size());
     const std::string challenge =
         json{{"type", "device_trust_challenge"}, {"version", 1}, {"nonce", nonce}}
             .dump();
