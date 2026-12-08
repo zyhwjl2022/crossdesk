@@ -224,6 +224,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.check.outputs.version }}
+          # Returned by the check job; the merge source is derived from the
+          # release tag there rather than hard-coded here.
+          SOURCE_BRANCH: ${{ needs.check.outputs.source_branch }}
         run: |
           set -euo pipefail
           BRANCH="sync/upstream-v${VERSION}"
