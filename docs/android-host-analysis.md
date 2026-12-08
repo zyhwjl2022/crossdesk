@@ -178,7 +178,23 @@ App（可选）
 | CI | 本 fork 只构建 Windows/iOS | Android host 只本地构建，不加 Actions |
 | 声音 | 系统内录需要 MediaProjection 或 root 的 `REMOTE_SUBMIX` | 二期验证 |
 
-## 8. 关键代码位置
+## 8. 决策建议
+
+**单台自用、只求流畅：不开发，继续用 ADB + scrcpy，但把传输换掉。**
+
+| 需求 | 结论 |
+| --- | --- |
+| 自己远控一台手机，能接受装 Tailscale | ADB + scrcpy 足够，零开发 |
+| 必须公网直连、不能装 VPN | 仍不建议裸映射 ADB；至少用 frp 的 stcp/加密隧道并限制来源 |
+| 要开机无人值守、不给 ADB 授权 | ADB 方案不成立（授权/端口/重连都要人），需要 root 被控端 |
+| 要接入 CrossDesk 设备体系（ID/密码、多控制端、音频/文件/剪贴板） | 需要原生被控端 |
+| 要产品化/给别人用 | 需要原生被控端，ADB 不可分发 |
+
+ADB 方案的性能并不差：scrcpy 本身就是 MediaCodec 硬编 + 35–70ms 延迟。它的问题在**传输与运维**（公网暴露、TCP-over-TCP、重启后重连），不在编码。把 frp 换成 Tailscale/WireGuard 后，这套方案的性价比远高于自研。
+
+**什么时候值得自研**：当"无人值守"和"不依赖 ADB"变成硬需求，或者需要把手机作为 CrossDesk 的标准设备接入（多端控制、音频、文件、可信设备）。这时按 §6 的 Phase 0 先验证协议，再决定是否投入 3–4 周做 MVP。
+
+## 9. 关键代码位置
 
 - `apps/android/native/rtc_bridge.cpp`：Android JNI/RTC 入口；`:409-412` identity peer。
 - `apps/desktop/src/gui/runtime/lan_runtime.cpp:10-22`：host 端注册的流。
@@ -187,3 +203,53 @@ App（可选）
 - `apps/desktop/src/screen_capturer/screen_capturer.h`：采集接口（帧数据 + `MiniRtcNativeVideoFrame`）。
 - `deps/submodules/minirtc/src/api/minirtc.h`：host 需要的 `MiniRtcAddVideoStream` / `MiniRtcSendVideoFrameToPeer` / `MiniRtcUpdateVideoSettings`。
 - `libs/wire/src/remote_action.cpp:183`：`MakeHostInformation`。
+
+## 10. iOS 端通过 frp Visitor 接入的评估（2026-12-07 补充）
+
+想法：iOS 设置里新增 Visitor 配置，连接手机的 XTCP；打洞失败回退 STCP；配置后出现在首页最近连接。
+
+### 10.1 UX 合理，但缺一层
+
+`RecentConnection` 目前只有 CrossDesk ID 和 IP 直连两类，会话层只讲 MiniRTC（WSS + ICE + SRTP）。Visitor 只提供一条到手机 ADB 端口的 TCP 管道，**iOS 仍需要 ADB 客户端 + scrcpy 客户端**：ADB 认证、`app_process` 启动、解析 H.264 流、VideoToolbox 解码、控制消息注入。这是整个方案的大头，不是 Visitor 配置。
+
+### 10.2 fallback 不用写代码
+
+frp 的 XTCP visitor 自带 fallback：
+
+```toml
+[[visitors]]
+name = "stcp-visitor"
+type = "stcp"
+serverName = "adb-stcp"
+secretKey = "***"
+bindPort = -1
+
+[[visitors]]
+name = "xtcp-visitor"
+type = "xtcp"
+serverName = "adb-xtcp"
+secretKey = "***"
+bindAddr = "127.0.0.1"
+bindPort = 9002
+fallbackTo = "stcp-visitor"
+fallbackTimeoutMs = 200
+```
+
+手机侧同时开 `adb-xtcp` 和 `adb-stcp` 两个 proxy 即可。App 只连 `127.0.0.1:9002`，不需要自己判断打洞成败。
+
+### 10.3 iOS 侧跑 frp 的代价
+
+- frp 是 Go：用 gomobile bind 出 framework 可行，但包体增大、构建链变复杂；自研 xtcp（QUIC/KCP、NAT 打洞、加密、多路复用）不划算。
+- 后台：iOS 前台会话没问题；切后台/PiP 时 socket 可能被挂起，和现有保活策略要一起设计。
+- 审核：内嵌 Go 运行时一般可过，但要评估。
+
+### 10.4 更划算的路线（针对"iOS 控 Android"）
+
+| 路线 | iOS 改动 | Android 改动 | 无人值守 | 预计工作量 |
+| --- | --- | --- | --- | --- |
+| Visitor + ADB/scrcpy 客户端 | 大 | 无（现有 frpc） | 是（需预置 ADB key） | 2–4 个月 |
+| Android 原生 host + 现有 iOS | **无** | 中 | 是（root） | 3–4 周 |
+| Debian 跑 ws-scrcpy + iOS WebView | 小 | 无 | 是 | 几天（原型） |
+| VNC（droidVNC-NG + VNC 客户端） | 无 | 装 App | 部分 | 0 |
+
+结论：**如果目标是让 iOS 控制这台 Android，原生 host 反而比移植 scrcpy 便宜一个数量级**，而且 iOS 端不用改。只有在"必须复用现有 ADB/scrcpy 栈、不能动 Android 侧"时，才值得走 Visitor + ADB 客户端。

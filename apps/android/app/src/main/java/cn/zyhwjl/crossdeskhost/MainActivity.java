@@ -290,6 +290,29 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         remote.setText(formatId(preferences.getString("lastRemote","")));
         entry.addView(remote,new LinearLayout.LayoutParams(0,-1,1));
         TextView connect=ui.primary(L10n.tr("连接"),()->promptConnection(id()));connect.setContentDescription(L10n.tr("连接"));LinearLayout.LayoutParams buttonParams=ui.size(96,54);buttonParams.leftMargin=dp(10);entry.addView(connect,buttonParams);
+        ui.gap(connection,16);
+        LinearLayout hostHeading=row();
+        hostHeading.addView(text("被控记录",16,true),new LinearLayout.LayoutParams(0,-2,1));
+        TextView hostManage=text("管理",13,true);hostManage.setTextColor(BLUE);hostManage.setGravity(Gravity.CENTER);hostManage.setPadding(dp(10),0,0,0);
+        hostManage.setOnClickListener(v->startActivity(new Intent(this,HostActivity.class)));
+        hostHeading.addView(hostManage,ui.size(-2,40));
+        connection.addView(hostHeading);
+        java.util.List<HostRecords.Record> hostList=new HostRecords(this).list();
+        if(hostList.isEmpty()){
+            TextView emptyHost=text("还没有控制端连接过本机",13,false);emptyHost.setTextColor(SECONDARY);emptyHost.setPadding(0,dp(6),0,dp(2));connection.addView(emptyHost);
+        }else{
+            int shown=0;
+            for(HostRecords.Record record:hostList){
+                if(shown++>=3)break;
+                LinearLayout hostRow=row();hostRow.setPadding(0,dp(6),0,dp(6));
+                String label=record.name==null||record.name.isEmpty()?record.controllerId:record.name;
+                TextView hostName=text(label,14,true);hostName.setSingleLine(true);hostName.setEllipsize(TextUtils.TruncateAt.END);
+                hostRow.addView(hostName,new LinearLayout.LayoutParams(0,-2,1));
+                TextView hostTime=text(android.text.format.DateUtils.getRelativeTimeSpanString(record.lastConnectedAt).toString(),11,false);
+                hostTime.setTextColor(SECONDARY);hostRow.addView(hostTime);
+                connection.addView(hostRow);
+            }
+        }
         Runnable update=()->{connect.setEnabled(!id().isEmpty());connect.setAlpha(id().isEmpty()?.45f:1);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String formatted=formatId(value.toString());if(!formatted.equals(value.toString())){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
         LinearLayout recent=column();recent.setPadding(dp(16),dp(16),dp(16),dp(16));ui.card(recent,18);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(20);content.addView(recent,p);

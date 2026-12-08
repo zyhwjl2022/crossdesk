@@ -14,6 +14,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 /** Minimal host settings: identity, start/stop and capture permission. */
@@ -25,6 +26,8 @@ public final class HostActivity extends Activity {
     private TextView passwordValue;
     private Button start;
     private Button stop;
+    private Switch trustSwitch;
+    private HostTrust trust;
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
@@ -34,6 +37,7 @@ public final class HostActivity extends Activity {
             if (passwordValue != null) passwordValue.setText("密码  " + passwordPart());
             if (start != null) start.setEnabled(!HostService.active);
             if (stop != null) stop.setEnabled(HostService.active);
+            if (trustSwitch != null && trust != null) trustSwitch.setChecked(trust.required());
             main.postDelayed(this, 1000);
         }
     };
@@ -41,6 +45,7 @@ public final class HostActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        trust = new HostTrust(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(20), dp(20), dp(20), dp(20));
@@ -100,12 +105,32 @@ public final class HostActivity extends Activity {
         passwordRow.addView(copyPassword);
         root.addView(passwordRow);
 
+        LinearLayout trustRow = new LinearLayout(this);
+        trustRow.setGravity(Gravity.CENTER_VERTICAL);
+        trustRow.setPadding(0, dp(12), 0, dp(4));
+        TextView trustLabel = new TextView(this);
+        trustLabel.setText("仅允许可信设备控制");
+        trustLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        trustLabel.setTextColor(Color.BLACK);
+        trustRow.addView(trustLabel, new LinearLayout.LayoutParams(0, -2, 1));
+        trustSwitch = new Switch(this);
+        trustSwitch.setChecked(trust.required());
+        trustSwitch.setOnCheckedChangeListener((button, checked) -> {
+            trust.setRequired(checked);
+            HostService.refreshTrustPolicy();
+        });
+        trustRow.addView(trustSwitch);
+        root.addView(trustRow);
+
+        Button manageTrust = new Button(this);
+        manageTrust.setText("管理可信设备");
+        manageTrust.setOnClickListener(v ->
+                startActivity(new Intent(this, TrustedDevicesActivity.class)));
+        root.addView(manageTrust);
+
         start = new Button(this);
         start.setText("开启被控");
-        start.setOnClickListener(v -> {
-            HostService.start(this);
-            startActivity(new Intent(this, ProjectionRequestActivity.class));
-        });
+        start.setOnClickListener(v -> HostService.start(this));
         root.addView(start);
 
         stop = new Button(this);

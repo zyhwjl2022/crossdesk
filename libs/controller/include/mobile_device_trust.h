@@ -13,6 +13,13 @@
 #include <string_view>
 
 namespace crossdesk::mobile_controller {
+// Verify a detached Ed25519 signature (hex key, message, hex signature). Returns
+// false for malformed input instead of throwing; the host uses it to check the
+// controller's device-trust proof.
+bool VerifyDetachedSignature(std::string_view public_key_hex,
+                             std::string_view message,
+                             std::string_view signature_hex) noexcept;
+
 // The platform must durably save the seed in its secure store before using it.
 // Existing invalid/unavailable identities must never be replaced automatically.
 class DeviceTrustIdentity {

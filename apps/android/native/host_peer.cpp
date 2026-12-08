@@ -8,11 +8,13 @@
 #include <chrono>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <display_resolution.h>
+#include <preview_subscription.h>
 #include <libyuv.h>
 #include <nlohmann/json.hpp>
 #include <mobile_device_trust.h>
@@ -49,7 +51,7 @@ struct HostCallbacks;
 
 struct HostPeer::Impl {
   Impl(HostOptions value, HostPlatform* target)
-      : options(std::move(value)), platform(target) {
+      : options(std::move(value)), platform(target), trust_required(false) {
     if (!options.identity.empty()) {
       const auto at = options.identity.find('@');
       if (at != std::string::npos) {
@@ -147,7 +149,9 @@ struct HostPeer::Impl {
   }
 
   HostOptions options;
+  std::atomic<int> preview_fps{30};
   HostPlatform* platform = nullptr;
+  std::atomic<bool> trust_required;
   MiniRtcPeerPtr* peer = nullptr;
   std::string local_id;
   std::string remote_id;
@@ -161,6 +165,190 @@ struct HostPeer::Impl {
   std::atomic<uint32_t> privacy_revision{0};
   std::mutex frame_mutex;
   std::vector<std::uint8_t> nv12;
+
+  // Controller trust mirrors the desktop host: the controller must prove
+  // possession of its device key within 10 s, and the proof is only accepted
+  // once the public key is in the local trusted list (or the restriction is off).
+  struct TrustState {
+    std::string nonce;
+    bool verified = false;
+    bool invalid = false;
+    bool gated = false;
+    std::string reason;
+    std::chrono::steady_clock::time_point deadline;
+    std::chrono::steady_clock::time_point next_challenge;
+    std::string early_host_info;
+    std::string public_key;
+    std::string name;
+    std::string device_id;
+  };
+  std::mutex trust_mutex;
+  std::unique_ptr<TrustState> trust_state;
+
+  static std::string MakeNonce(uint32_t counter) {
+    // Deterministic from the device key and a counter; uniqueness per session
+    // is what the protocol needs.
+    char buffer[96];
+    std::snprintf(buffer, sizeof(buffer), "%08x-%08x-%llx",
+                  counter, static_cast<unsigned>(std::chrono::steady_clock::now()
+                      .time_since_epoch().count() & 0xffffffffu),
+                  static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(&counter)));
+    return buffer;
+  }
+
+  void BeginTrust() {
+    std::lock_guard<std::mutex> lock(trust_mutex);
+    trust_state = std::make_unique<TrustState>();
+    auto& state = *trust_state;
+    state.gated = trust_required.load();
+    state.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    state.nonce = MakeNonce(++nonce_counter);
+  }
+
+  void ForgetTrust() {
+    std::lock_guard<std::mutex> lock(trust_mutex);
+    trust_state.reset();
+  }
+
+  void Explain(bool trusted) {
+    std::vector<HostDisplay> displays;
+    displays.push_back(HostDisplay{options.device_name, 0, 0,
+                                   std::max(2, display_width.load()),
+                                   std::max(2, display_height.load())});
+    auto action = MakeHostInformation(options.device_name, displays, false,
+                                      options.app_version, crossdesk::HostPlatform::Android);
+    const std::string message = action.to_json();
+    FreeRemoteAction(action);
+    auto document = json::parse(message, nullptr, false);
+    if (document.is_object()) {
+      document["device_trust_version"] = 1;
+      document["host_info"]["trust_required"] = trust_required.load();
+      document["host_info"]["trusted"] = trusted;
+      SendControl(document.dump());
+    }
+  }
+
+  void SendTrustChallenge() {
+    std::string nonce;
+    {
+      std::lock_guard<std::mutex> lock(trust_mutex);
+      if (!trust_state) return;
+      nonce = trust_state->nonce;
+    }
+    SendControl(json{{"type", "device_trust_challenge"}, {"version", 1},
+                     {"nonce", nonce}}.dump());
+  }
+
+  bool HandleTrustMessage(const char* data, size_t size) {
+    if (!data || size == 0 || size > 4096) return false;
+    const auto message = json::parse(data, data + size, nullptr, false);
+    if (!message.is_object()) return false;
+    const auto type = message.value("type", std::string());
+    if (type != "device_trust_proof" && type != "device_trust_challenge") return false;
+    if (type == "device_trust_challenge") {
+      // The controller cannot answer a challenge sent through its own input
+      // callback; forward it so the reader can re-emit it on the control stream.
+      SendControl(std::string(data, size));
+      return true;
+    }
+    bool trusted = false;
+    bool reject = false;
+    std::string reason;
+    std::string public_key, name, device_id;
+    {
+      std::lock_guard<std::mutex> lock(trust_mutex);
+      if (!trust_state || trust_state->verified || trust_state->invalid) return true;
+      auto& state = *trust_state;
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= state.deadline) {
+        state.invalid = true;
+        state.reason = "proof_timeout";
+        reject = true;
+        reason = state.reason;
+      } else if (message.value("version", 0) != 1 ||
+                 message.value("nonce", std::string()) != state.nonce) {
+        state.invalid = true;
+        state.reason = "nonce_mismatch";
+        reject = true;
+        reason = state.reason;
+      } else {
+        public_key = message.value("public_key", std::string());
+        name = message.value("name", std::string());
+        device_id = message.value("device_id", std::string());
+        const bool well_formed = public_key.size() == 64 &&
+            std::all_of(public_key.begin(), public_key.end(), [](char c) {
+              return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            });
+        // The shared device-trust signature covers (nonce, key, id, name); the
+        // platform verifies it through the socket helper that owns the key.
+        trusted = well_formed && platform->VerifyProof(
+            std::string(data, size), state.nonce, public_key, name, device_id);
+        state.verified = trusted;
+        state.public_key = public_key;
+        state.name = name;
+        state.device_id = device_id;
+        if (trusted && platform->IsTrusted(public_key)) {
+          state.gated = false;
+        } else if (trusted) {
+          state.invalid = true;
+          state.reason = "public_key_not_trusted";
+          reject = true;
+          reason = state.reason;
+        } else {
+          state.invalid = true;
+          state.reason = "invalid_signature";
+          reject = true;
+          reason = state.reason;
+        }
+      }
+    }
+    if (reject) {
+      platform->OnControllerRejected(remote_id, reason);
+      return true;
+    }
+    platform->OnControllerTrusted(public_key, name, device_id);
+    return true;
+  }
+
+  void Tick() {
+    struct Pending {
+      std::string nonce;
+      bool reject;
+      std::string reason;
+      bool ready;
+      bool trusted;
+    };
+    std::optional<Pending> action;
+    {
+      std::lock_guard<std::mutex> lock(trust_mutex);
+      if (!trust_state) return;
+      auto& state = *trust_state;
+      const auto now = std::chrono::steady_clock::now();
+      if (state.invalid && state.gated) {
+        action = Pending{{}, true, state.reason, false, false};
+      } else if (state.verified && !state.gated) {
+        action = Pending{{}, false, {}, true, true};
+      } else if (!state.invalid && now >= state.deadline && state.gated) {
+        action = Pending{{}, true, "proof_timeout", false, false};
+      } else if (!state.invalid && !state.verified && now >= state.next_challenge) {
+        state.next_challenge = now + std::chrono::seconds(1);
+        action = Pending{state.nonce, false, {}, false, false};
+      }
+    }
+    if (!action) return;
+    if (action->reject) {
+      trust_mutex.lock();
+      if (trust_state) trust_state->gated = false;
+      trust_mutex.unlock();
+      platform->OnControllerRejected(remote_id, action->reason);
+    } else if (action->ready) {
+      Explain(true);
+    } else if (!action->nonce.empty()) {
+      SendTrustChallenge();
+    }
+  }
+
+  uint32_t nonce_counter = 0;
 
   void SendControl(const std::string& message) {
     if (!peer || remote_id.empty() || message.empty()) return;
@@ -184,8 +372,31 @@ struct HostPeer::Impl {
     action.i.supports_high_frame_rate = false;
     action.i.supports_video_codec_status = false;
     action.i.supports_microphone = false;
+    // The terminal/DeskHub viewers negotiate a preview tier; advertise the same
+    // capabilities the desktop host does so they subscribe instead of waiting.
+    action.i.supports_deskhub_preview = true;
+    action.i.supports_deskhub_resolution = true;
+    action.i.supports_deskhub_fps15 = true;
+    action.i.supports_deskhub_bandwidth = true;
     const std::string message = action.to_json();
     FreeRemoteAction(action);
+    bool required = false;
+    bool trusted = false;
+    {
+      std::lock_guard<std::mutex> lock(trust_mutex);
+      if (trust_state) {
+        required = trust_required.load();
+        trusted = trust_state->verified && !trust_state->gated;
+      }
+    }
+    auto document = json::parse(message, nullptr, false);
+    if (document.is_object()) {
+      document["device_trust_version"] = 1;
+      document["host_info"]["trust_required"] = required;
+      document["host_info"]["trusted"] = trusted;
+      SendControl(document.dump());
+      return;
+    }
     SendControl(message);
   }
 
@@ -226,7 +437,7 @@ struct HostPeer::Impl {
         MiniRtcUpdateVideoSettings(peer, remote_id.data(), remote_id.size(),
                                    Quality(action.vs.quality), fps,
                                    Preference(action.vs.preference));
-        capture_fps = static_cast<uint32_t>(fps);
+        preview_fps = fps;
         platform->SetCaptureFrameRate(fps);
         RemoteAction reply{};
         reply.type = video_settings_status;
@@ -281,9 +492,12 @@ struct HostPeer::Impl {
       case MiniRtcConnectionConnected:
         remote_id = remote;
         connected = true;
-        SendHostInformation();
-        RequestKeyframe();
-        platform->OnConnection(true, remote_id);
+        BeginTrust();
+        if (!trust_required.load()) {
+          SendHostInformation();
+          RequestKeyframe();
+          platform->OnConnection(true, remote_id);
+        }
         break;
       case MiniRtcConnectionConnecting:
       case MiniRtcConnectionGathering:
@@ -291,6 +505,7 @@ struct HostPeer::Impl {
       default:
         if (remote.empty() || remote == remote_id) {
           remote_id.clear();
+          ForgetTrust();
           if (connected.exchange(false))
             platform->OnConnection(false, remote);
         }
@@ -301,6 +516,26 @@ struct HostPeer::Impl {
   void OnData(const char* data, size_t size, const char* remote,
               size_t remote_size) {
     if (!data || !size || size > 512 * 1024) return;
+    // Device-trust messages are not RemoteActions; relay them to the platform,
+    // which forwards them back through our own input callback (the reader only
+    // listens for input) and from there into HandleTrustMessage.
+    if (size < 512 && std::memchr(data, 'd', size)) {
+      const auto trust = json::parse(data, data + size, nullptr, false);
+      if (trust.is_object()) {
+        const auto type = trust.value("type", std::string());
+        if (type == "device_trust_proof" || type == "device_trust_challenge") {
+          platform->ForwardTrustMessage(std::string(data, size));
+          return;
+        }
+      }
+    }
+    const auto document = json::parse(data, data + size, nullptr, false);
+    if (!document.is_object()) return;
+    if (document.value("type", nlohmann::json{}) == "deskhub_preview") {
+      HandlePreview(document, remote, remote_size);
+      return;
+    }
+    if (!document.contains("type") || !document["type"].is_number()) return;
     RemoteAction action{};
     if (!action.from_json(std::string(data, size))) return;
     if (!remote_id.empty() && remote && remote_size &&
@@ -310,6 +545,43 @@ struct HostPeer::Impl {
     }
     HandleAction(action);
     FreeRemoteAction(action);
+  }
+
+  void HandlePreview(const nlohmann::json& message, const char* remote,
+                     size_t remote_size) {
+    if (!peer || !remote || !remote_size) return;
+    const auto subscription = crossdesk::PreviewSubscription::Parse(message);
+    if (!subscription) return;
+    const std::string peer_id(remote, remote_size);
+    bool accepted = true;
+    if (subscription->fps > 0) {
+      accepted = MiniRtcUpdateVideoSettings(
+                     peer, peer_id.data(), peer_id.size(),
+                     static_cast<MiniRtcVideoQuality>(subscription->quality),
+                     subscription->frame_rate,
+                     static_cast<MiniRtcVideoDegradationPreference>(
+                         subscription->EncoderPreference())) == 0;
+    }
+    if (accepted && subscription->max_bitrate_bps) {
+      accepted = MiniRtcUpdateVideoBitrateLimit(peer, peer_id.data(), peer_id.size(),
+                                                *subscription->max_bitrate_bps) == 0;
+    }
+    if (accepted) {
+      accepted = MiniRtcSetVideoSendPaused(peer, peer_id.data(), peer_id.size(),
+                                           subscription->fps == 0) == 0;
+    }
+    if (accepted && subscription->frame_rate > 0) {
+      preview_fps = std::clamp(subscription->frame_rate, 1, 60);
+      platform->SetCaptureFrameRate(preview_fps.load());
+    }
+    const auto reply = nlohmann::json{{"type", "deskhub_preview_status"},
+                                      {"version", subscription->version},
+                                      {"request_id", subscription->request_id},
+                                      {"accepted", accepted}}
+                           .dump();
+    MiniRtcSendReliableDataFrameToPeer(peer, reply.data(), reply.size(),
+                                       kControlStream, peer_id.data(),
+                                       peer_id.size());
   }
 
   void RequestKeyframe() {
@@ -452,7 +724,15 @@ void HostPeer::PushFrame(const std::uint8_t* bgra, int width, int height,
   frame.height = static_cast<uint32_t>(height);
   frame.captured_timestamp =
       captured_micros ? captured_micros : MiniRtcGetSystemTimeMicros(d.peer);
-  MiniRtcSendVideoFrame(d.peer, &frame, kDisplayStream);
+  const int sent = MiniRtcSendVideoFrame(d.peer, &frame, kDisplayStream);
+  static std::atomic<uint64_t> debug_frames{0};
+  const auto count = ++debug_frames;
+  if (count % 30 == 1) {
+    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostVideo",
+                        "push #%llu %dx%d stride=%d sent=%d",
+                        static_cast<unsigned long long>(count), width, height,
+                        row_stride_bytes, sent);
+  }
 }
 
 void HostPeer::ConfigureDisplay(int width, int height, int density) {
@@ -468,5 +748,25 @@ std::string HostPeer::device_id() const {
 }
 
 bool HostPeer::Connected() const { return impl_ && impl_->connected.load(); }
+
+bool HostPeer::HandleTrustMessage(const char* data, size_t size) {
+  return impl_ && impl_->HandleTrustMessage(data, size);
+}
+
+void HostPeer::Tick() {
+  if (impl_) impl_->Tick();
+}
+
+void HostPeer::SetTrustRequired(bool required) { impl_->trust_required = required; }
+
+int HostPeer::frameRate() const { return impl_ ? impl_->preview_fps.load() : 30; }
+
+MiniRtcPeerPtr* HostPeer::peer() const { return impl_ ? impl_->peer : nullptr; }
+
+std::string HostPeer::deviceIdBase() const {
+  if (!impl_) return {};
+  const auto at = impl_->local_id.find('@');
+  return at == std::string::npos ? impl_->local_id : impl_->local_id.substr(0, at);
+}
 
 }  // namespace crossdesk::android_host

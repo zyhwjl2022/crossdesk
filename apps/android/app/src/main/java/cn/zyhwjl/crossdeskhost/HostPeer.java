@@ -10,6 +10,14 @@ final class HostPeer {
         void onInput(String actionJson);
         void onCaptureFrameRate(int fps);
         void onDisplayConfigured(int width, int height, int density);
+        void onControllerTrusted(String json);
+        void onControllerRejected(String json);
+    }
+
+    /** Implemented by HostService: owns the trusted-device list and records. */
+    interface TrustListener {
+        boolean hostTrustRequired();
+        boolean hostIsTrusted(String publicKey);
     }
 
     private final Listener listener;
@@ -58,8 +66,52 @@ final class HostPeer {
         if (handle != 0) nRequestKeyFrame(handle);
     }
 
+    void setTrustPolicy(boolean required) {
+        if (handle != 0) nSetTrustPolicy(handle, required);
+    }
+
+    boolean handleTrustMessage(String json) {
+        return handle != 0 && nHandleTrustMessage(handle, json);
+    }
+
+    void tick() {
+        if (handle != 0) nTick(handle);
+    }
+
+    int frameRate() {
+        return handle == 0 ? 30 : nFrameRate(handle);
+    }
+
+    boolean connected() {
+        return handle != 0 && nConnected(handle);
+    }
+
     String deviceId() {
         return handle == 0 ? "" : nDeviceId(handle);
+    }
+
+    /** Native platform callbacks for the trusted-controller policy. */
+    @SuppressWarnings("unused")
+    boolean hostTrustRequired() {
+        return listener instanceof TrustListener && ((TrustListener) listener).hostTrustRequired();
+    }
+
+    @SuppressWarnings("unused")
+    boolean hostIsTrusted(String publicKey) {
+        return listener instanceof TrustListener && ((TrustListener) listener).hostIsTrusted(publicKey);
+    }
+
+    /** Called from the native platform when a controller proof must be checked. */
+    @SuppressWarnings("unused")
+    boolean hostVerifyProof(String proofJson, String nonce, String publicKey,
+                            String name, String deviceId) {
+        return nVerifyProof(proofJson, nonce, publicKey, name, deviceId);
+    }
+
+    /** Native platform callback: the helper cannot reach the server, so relay. */
+    @SuppressWarnings("unused")
+    private void hostTrustMessage(String json) {
+        if (handle != 0 && json != null) nHandleTrustMessage(handle, json);
     }
 
     @SuppressWarnings("unused")
@@ -84,6 +136,8 @@ final class HostPeer {
                 } catch (NumberFormatException ignored) { }
                 break;
             }
+            case 6: listener.onControllerTrusted(data); break;
+            case 7: listener.onControllerRejected(data); break;
             case 5: {
                 try {
                     org.json.JSONObject value = new org.json.JSONObject(data);
@@ -109,6 +163,13 @@ final class HostPeer {
             int height, int density);
     private static native void nRequestKeyFrame(long handle);
     private static native String nDeviceId(long handle);
+    private static native void nSetTrustPolicy(long handle, boolean required);
+    private static native boolean nHandleTrustMessage(long handle, String json);
+    private static native void nTick(long handle);
+    private static native int nFrameRate(long handle);
+    private static native boolean nConnected(long handle);
+    static native boolean nVerifyProof(String proofJson, String nonce,
+            String publicKey, String name, String deviceId);
 
     static {
         System.loadLibrary("crossdesk_android");

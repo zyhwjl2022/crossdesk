@@ -17,6 +17,7 @@
 #include <memory>
 #include <string>
 
+#include <minirtc.h>
 #include <mobile_device_trust.h>
 #include <remote_action.h>
 
@@ -50,6 +51,24 @@ class HostPlatform {
   virtual void OnDisplayConfigured(int width, int height, int density) = 0;
   virtual void OnIdentity(const std::string& id) {}
   virtual void OnConnection(bool connected, const std::string& remote) {}
+  // Verified controller identity (public key hex, display name, controller id).
+  // The reader hands every control message to input; trust messages are
+  // forwarded back here so the peer can answer them on the control stream.
+  virtual void ForwardTrustMessage(const std::string& json) {}
+  virtual void OnControllerTrusted(const std::string& public_key,
+                                   const std::string& name,
+                                   const std::string& device_id) {}
+  // A connected controller failed to prove possession of a trusted key.
+  virtual void OnControllerRejected(const std::string& device_id,
+                                    const std::string& reason) {}
+  virtual bool TrustRequired() const { return false; }
+  virtual bool IsTrusted(const std::string& public_key) const { return false; }
+  // Verify the controller's device_trust_proof with the controller app key.
+  virtual bool VerifyProof(const std::string& proof_json, const std::string& nonce,
+                           const std::string& public_key, const std::string& name,
+                           const std::string& device_id) {
+    return false;
+  }
 };
 
 class HostPeer {
@@ -61,6 +80,14 @@ class HostPeer {
 
   int Start();
   void Stop();
+  // Advertised preview frame rate from the last accepted controller request.
+  int frameRate() const;
+  // Trust restriction can change while a session is open; the next join and
+  // the current controller's gate follow the new value.
+  void SetTrustRequired(bool required);
+  MiniRtcPeerPtr* peer() const;
+  // Bare device id without the "@password" suffix the server only sends once.
+  std::string deviceIdBase() const;
 
   // BGRA pixels in display orientation. The caller owns the buffer for the
   // duration of the call; native storage is copied into the encoder queue.
@@ -69,6 +96,10 @@ class HostPeer {
 
   void ConfigureDisplay(int width, int height, int density);
   void RequestKeyFrame();
+  // Device-trust protocol messages the controller sends over the reliable
+  // control stream. Answers them and drives the local trusted-device list.
+  bool HandleTrustMessage(const char* data, size_t size);
+  void Tick();
 
   std::string device_id() const;
   bool Connected() const;
