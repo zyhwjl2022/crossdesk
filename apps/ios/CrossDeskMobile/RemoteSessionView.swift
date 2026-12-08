@@ -71,6 +71,8 @@ struct RemoteSessionView: View {
     @State private var viewport = RemoteViewportState()
     /// "拖动" or "滚动" while that gesture is in progress.
     @State private var gestureHint: String?
+    /// Temporary on-screen readout of the touch geometry.
+    @State private var geometryDebug: String?
 
     /// A drag is a held left button; a scroll is a claimed two-finger slide. The
     /// button state is authoritative for the first, so it does not depend on the
@@ -161,6 +163,7 @@ struct RemoteSessionView: View {
                         remoteCursorPosition: session.remoteCursorPosition,
                         remoteCursorPositionRevision: session.remoteCursorPositionRevision,
                         gestureHint: { gestureHint = $0 },
+                        geometryProbe: { geometryDebug = $0 },
                         viewportScale: viewport.scale,
                         viewportOffset: viewport.offset,
                         viewportChanged: { scale, offset in
@@ -280,6 +283,21 @@ struct RemoteSessionView: View {
                     .allowsHitTesting(false)
                     .transition(.opacity)
                     .zIndex(27)
+            }
+
+            // Temporary: shows the touch surface geometry so a tap that lands off
+            // target can be read straight off a screenshot.
+            if let geometryDebug {
+                Text(geometryDebug)
+                    .font(.system(size: 10, weight: .medium).monospaced())
+                    .foregroundStyle(.yellow)
+                    .padding(6)
+                    .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
+                    .padding(.leading, 12)
+                    .padding(.top, 44)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+                    .zIndex(28)
             }
 
             if session.isConnected, session.pixelBuffer != nil,
