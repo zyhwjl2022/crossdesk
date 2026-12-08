@@ -334,6 +334,9 @@ struct HostPeer::Impl {
       return true;
     }
     // Proof accepted: release the session exactly like an unrestricted one.
+    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
+                        "trust accepted key=%s id=%s", public_key.c_str(),
+                        device_id.c_str());
     trust_allowed = true;
     if (peer && !remote_id.empty()) {
       MiniRtcUpdateVideoSettings(peer, remote_id.data(), remote_id.size(),
@@ -581,7 +584,10 @@ struct HostPeer::Impl {
           const uint64_t generation = ++trust_generation;
           if (trust_watchdog.joinable()) trust_watchdog.join();
           trust_watchdog = std::thread([&d = *this, generation]() {
-            std::this_thread::sleep_for(std::chrono::seconds(3));
+            // Match the desktop proof window. A three-second window was shorter
+            // than a real iOS controller needs when the challenge crosses the
+            // relay, so a paired phone could be dropped before its proof landed.
+            std::this_thread::sleep_for(std::chrono::seconds(10));
             if (!d.running.load() || d.trust_generation.load() != generation ||
                 d.trust_allowed.load() || !d.trust_required.load())
               return;
