@@ -135,6 +135,11 @@ struct SessionFunctionBar: View {
         // Both layouts reach the physical edge; the Android keys float over the
         // bottom of the picture rather than owning a band below it.
         .ignoresSafeArea(edges: .bottom)
+        // The bar is hosted inside a full-screen frame. Without this it would
+        // intercept every touch over the picture — which is exactly what happened
+        // once the row stopped carrying captions. Hit testing is limited to the
+        // bar's own rectangle so taps elsewhere reach the remote.
+        .contentShape(Rectangle())
         .environment(\.layoutDirection, .leftToRight)
     }
 
@@ -179,18 +184,17 @@ struct SessionFunctionBar: View {
                            asset: String? = nil,
                            action: @escaping () -> Void) -> some View {
         if layout == .android {
-            // The keys float over the picture, so only the artwork takes taps.
-            // The empty space between them falls through to the remote, which is
-            // what keeps a tap near a key from hitting the key instead.
-            ZStack {
-                Button(action: action) {
-                    bottomIcon(systemImage: systemImage, asset: asset)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(title)
+            // The keys float over the picture, so only the artwork takes taps and
+            // the gaps fall through to the remote. The cell must be sized with a
+            // layoutPriority-free spacer instead of a full-size frame: a frame
+            // stretched to the cell intercepted every touch in that band, and the
+            // remote stopped receiving taps altogether.
+            Button(action: action) {
+                bottomIcon(systemImage: systemImage, asset: asset)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .frame(maxWidth: .infinity)
         } else {
             desktopKey(title, systemImage: systemImage, asset: asset, action: action)
         }
