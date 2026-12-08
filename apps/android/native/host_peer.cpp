@@ -726,6 +726,10 @@ void HostPeer::PushFrame(const std::uint8_t* bgra, int width, int height,
   frame.captured_timestamp =
       captured_micros ? captured_micros : MiniRtcGetSystemTimeMicros(d.peer);
   const int sent = MiniRtcSendVideoFrame(d.peer, &frame, kDisplayStream);
+  if (sent != 0) {
+    __android_log_print(ANDROID_LOG_ERROR, "CrossDeskHostVideo",
+                        "send failed sent=%d size=%zu", sent, frame.size);
+  }
   static std::atomic<uint64_t> debug_frames{0};
   const auto count = ++debug_frames;
   if (count % 30 == 1) {
