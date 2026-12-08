@@ -413,9 +413,23 @@ struct HostPeer::Impl {
 
   void SendControl(const std::string& message) {
     if (!peer || remote_id.empty() || message.empty()) return;
-    MiniRtcSendReliableDataFrameToPeer(peer, message.data(), message.size(),
-                                       kControlStream, remote_id.data(),
-                                       remote_id.size());
+    const int sent = MiniRtcSendReliableDataFrameToPeer(
+        peer, message.data(), message.size(), kControlStream, remote_id.data(),
+        remote_id.size());
+    // Some controllers register their data channel under the bare device id
+    // (no "C-" prefix). Try both spellings so the trust challenge is not
+    // silently delivered to an identity peer instead of the controller.
+    if (remote_id.rfind("C-", 0) == 0) {
+      const std::string bare = remote_id.substr(2);
+      MiniRtcSendReliableDataFrameToPeer(peer, message.data(), message.size(),
+                                         kControlStream, bare.data(),
+                                         bare.size());
+    }
+    if (message.find("device_trust_challenge") != std::string::npos) {
+      __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
+                          "challenge sent to %s result=%d", remote_id.c_str(),
+                          sent);
+    }
   }
 
   void SendHostInformation() {
