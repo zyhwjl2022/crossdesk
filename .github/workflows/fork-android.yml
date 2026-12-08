@@ -101,7 +101,8 @@ jobs:
     name: Build and publish arm64 Android app
     needs: resolve-version
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Matches upstream: a cold cache compiles every native dependency once.
+    timeout-minutes: 120
     env:
       VERSION: ${{ needs.resolve-version.outputs.version }}
     steps:
