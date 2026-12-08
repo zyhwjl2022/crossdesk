@@ -63,6 +63,9 @@ class HostPlatform {
                                     const std::string& reason) {}
   virtual bool TrustRequired() const { return false; }
   virtual bool IsTrusted(const std::string& public_key) const { return false; }
+  // Device-id fallback for controllers whose installed build cannot answer the
+  // trust challenge yet (the pairing entry still identifies the same device).
+  virtual bool IsTrustedDeviceId(const std::string& device_id) const { return false; }
   // Verify the controller's device_trust_proof with the controller app key.
   virtual bool VerifyProof(const std::string& proof_json, const std::string& nonce,
                            const std::string& public_key, const std::string& name,

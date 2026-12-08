@@ -335,6 +335,11 @@ public final class HostService extends Service implements HostPeer.Listener,
     }
 
     @Override
+    public boolean hostIsTrustedDeviceId(String deviceId) {
+        return trust != null && trust.containsDeviceId(deviceId);
+    }
+
+    @Override
     public void onControllerTrusted(String json) {
         try {
             org.json.JSONObject value = new org.json.JSONObject(json);

@@ -18,6 +18,7 @@ final class HostPeer {
     interface TrustListener {
         boolean hostTrustRequired();
         boolean hostIsTrusted(String publicKey);
+        boolean hostIsTrustedDeviceId(String deviceId);
     }
 
     private final Listener listener;
@@ -103,6 +104,12 @@ final class HostPeer {
     @SuppressWarnings("unused")
     boolean hostIsTrusted(String publicKey) {
         return listener instanceof TrustListener && ((TrustListener) listener).hostIsTrusted(publicKey);
+    }
+
+    @SuppressWarnings("unused")
+    boolean hostIsTrustedDeviceId(String deviceId) {
+        return listener instanceof TrustListener &&
+                ((TrustListener) listener).hostIsTrustedDeviceId(deviceId);
     }
 
     /** Called from the native platform when a controller proof must be checked. */
