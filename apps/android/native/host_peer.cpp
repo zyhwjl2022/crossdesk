@@ -266,25 +266,8 @@ struct HostPeer::Impl {
       if (!trust_state) return;
       nonce = trust_state->nonce;
     }
-    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                        "trust challenge to %s nonce_len=%zu",
-                        remote_id.c_str(), nonce.size());
-    const std::string challenge =
-        json{{"type", "device_trust_challenge"}, {"version", 1}, {"nonce", nonce}}
-            .dump();
-    SendControl(challenge);
-    // Also broadcast on the control stream: the targeted peer id can resolve to
-    // the controller's identity channel, whose data callbacks are not wired to
-    // the RTC handler that answers trust challenges.
-    if (peer) {
-      MiniRtcSendReliableDataFrame(peer, challenge.data(), challenge.size(),
-                                   kControlStream);
-      // The reliable control channel is shared with audio/ICE traffic; send the
-      // same challenge unreliably as well so a controller whose reliable
-      // callback is not wired still sees the nonce.
-      MiniRtcSendDataFrame(peer, challenge.data(), challenge.size(),
-                           kControlStream);
-    }
+    SendControl(json{{"type", "device_trust_challenge"}, {"version", 1},
+                     {"nonce", nonce}}.dump());
   }
 
   bool HandleTrustMessage(const char* data, size_t size) {
@@ -356,9 +339,6 @@ struct HostPeer::Impl {
       return true;
     }
     // Proof accepted: release the session exactly like an unrestricted one.
-    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                        "trust accepted key=%s id=%s", public_key.c_str(),
-                        device_id.c_str());
     trust_allowed = true;
     if (peer && !remote_id.empty()) {
       MiniRtcUpdateVideoSettings(peer, remote_id.data(), remote_id.size(),
@@ -435,24 +415,9 @@ struct HostPeer::Impl {
 
   void SendControl(const std::string& message) {
     if (!peer || remote_id.empty() || message.empty()) return;
-    const int sent = MiniRtcSendReliableDataFrameToPeer(
-        peer, message.data(), message.size(), kControlStream, remote_id.data(),
-        remote_id.size());
-    // Some controllers register their data channel under the bare device id
-    // (no "C-" prefix). Try both spellings so the trust challenge is not
-    // silently delivered to an identity peer instead of the controller.
-    int bare_sent = -1;
-    if (remote_id.rfind("C-", 0) == 0) {
-      const std::string bare = remote_id.substr(2);
-      bare_sent = MiniRtcSendReliableDataFrameToPeer(
-          peer, message.data(), message.size(), kControlStream, bare.data(),
-          bare.size());
-    }
-    if (message.find("device_trust_challenge") != std::string::npos) {
-      __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                          "challenge to %s result=%d bare=%d",
-                          remote_id.c_str(), sent, bare_sent);
-    }
+    MiniRtcSendReliableDataFrameToPeer(peer, message.data(), message.size(),
+                                       kControlStream, remote_id.data(),
+                                       remote_id.size());
   }
 
   void SendHostInformation() {
@@ -498,9 +463,7 @@ struct HostPeer::Impl {
     const int sent = MiniRtcSendReliableDataFrameToPeer(
         peer, payload.data(), payload.size(), kControlStream, remote_id.data(),
         remote_id.size());
-    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                        "host info to %s len=%zu sent=%d", remote_id.c_str(),
-                        payload.size(), sent);
+    (void)sent;
   }
 
   void SendPrivacyStatus() {
@@ -534,10 +497,6 @@ struct HostPeer::Impl {
       case touch_frame:
         // An untrusted controller may watch, but it must not touch the phone.
         if (!ControllerAllowed()) {
-          static std::atomic<uint64_t> blocked{0};
-          if (++blocked % 50 == 1)
-            __android_log_print(ANDROID_LOG_WARN, "CrossDeskHostInfo",
-                                "input blocked: controller not trusted");
           return;
         }
         platform->InjectInput(action);
@@ -609,8 +568,6 @@ struct HostPeer::Impl {
         // repeated Connected notification must not extend it forever.
         if (!connected.exchange(true))
           connection_since = std::chrono::steady_clock::now();
-        __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                            "connected remote=%s", remote_id.c_str());
         if (!trust_required.load())
           host_info_retry_until =
               std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -693,14 +650,6 @@ struct HostPeer::Impl {
     }
     const auto document = json::parse(data, data + size, nullptr, false);
     if (!document.is_object()) return;
-    // Anything the controller sends with a string type that the host does not
-    // understand is still worth surfacing: a controller proof arriving on an
-    // unexpected channel must not disappear silently.
-    if (document.contains("type") && document["type"].is_string()) {
-      __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                          "controller message type=%s",
-                          document["type"].get<std::string>().c_str());
-    }
     if (document.value("type", nlohmann::json{}) == "deskhub_preview") {
       HandlePreview(document, remote, remote_size);
       return;
@@ -731,13 +680,8 @@ struct HostPeer::Impl {
     if (!peer || !remote || !remote_size) return;
     const auto subscription = crossdesk::PreviewSubscription::Parse(message);
     if (!subscription) {
-      __android_log_print(ANDROID_LOG_WARN, "CrossDeskHostInfo",
-                          "preview parse rejected");
       return;
     }
-    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                        "preview fps=%d rate=%d quality=%d", subscription->fps,
-                        subscription->frame_rate, subscription->quality);
     const std::string peer_id(remote, remote_size);
     bool accepted = true;
     if (subscription->fps > 0) {
@@ -761,8 +705,6 @@ struct HostPeer::Impl {
       preview_fps = std::clamp(subscription->frame_rate, 1, 60);
       platform->SetCaptureFrameRate(preview_fps.load());
     }
-    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                        "preview accepted=%d", accepted ? 1 : 0);
     const auto reply = nlohmann::json{{"type", "deskhub_preview_status"},
                                       {"version", subscription->version},
                                       {"request_id", subscription->request_id},
@@ -918,8 +860,6 @@ HostPeer::~HostPeer() { Stop(); }
 
 int HostPeer::Start() {
   if (!impl_ || impl_->peer) return -1;
-  __android_log_print(ANDROID_LOG_INFO, "CrossDeskHost",
-                      "HostPeer::Start pid=%d", static_cast<int>(getpid()));
   auto& d = *impl_;
   d.stopping = false;
 
@@ -1044,14 +984,7 @@ void HostPeer::PushFrame(const std::uint8_t* bgra, int width, int height,
     __android_log_print(ANDROID_LOG_ERROR, "CrossDeskHostVideo",
                         "send failed sent=%d size=%zu", sent, frame.size);
   }
-  static std::atomic<uint64_t> debug_frames{0};
-  const auto count = ++debug_frames;
-  if (count % 30 == 1) {
-    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostVideo",
-                        "push #%llu %dx%d stride=%d sent=%d",
-                        static_cast<unsigned long long>(count), encode_width,
-                        encode_height, row_stride_bytes, sent);
-  }
+
 }
 
 void HostPeer::ConfigureDisplay(int width, int height, int density) {

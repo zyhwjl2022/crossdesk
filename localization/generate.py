@@ -62,7 +62,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
         text += '</resources>\n'
         qualifier = qualifiers.get(language,'values-'+language)
         outputs['apps/android/app/src/main/res/'+qualifier+'/strings.xml'] = text
-    android = '''package cn.crossdesk.mobile;
+    android = '''package cn.zyhwjl.crossdeskhost;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -74,7 +74,7 @@ final class LocalizationKeys {
 '''
     android += ''.join('        IDS.put('+quoted(key)+', R.string.'+resource_id(key)+');\n' for key in data['platforms']['android'])
     android += '    }\n    private LocalizationKeys() {}\n}\n'
-    outputs['apps/android/app/src/main/java/cn/crossdesk/mobile/LocalizationKeys.java'] = android
+    outputs['apps/android/app/src/main/java/cn/zyhwjl/crossdeskhost/LocalizationKeys.java'] = android
     locales = ['en'] + [code for code in languages if code != 'en']
     outputs['apps/android/app/src/main/res/xml/locales_config.xml'] = '<?xml version="1.0" encoding="utf-8"?>\n<locale-config xmlns:android="http://schemas.android.com/apk/res/android">\n' + ''.join('    <locale android:name="'+code+'" />\n' for code in locales) + '</locale-config>\n'
     # iOS uses Foundation/SwiftUI localization directly, including strings from models.

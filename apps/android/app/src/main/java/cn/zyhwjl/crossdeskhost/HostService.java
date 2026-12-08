@@ -138,8 +138,6 @@ public final class HostService extends Service implements HostPeer.Listener,
     // Magisk watchdog). Without this lock both calls create a peer, the second
     // one replaces the field and the controller stays attached to the orphan.
     private synchronized void ensurePeer() {
-        Log.i("CrossDeskHost", "ensurePeer pid=" + android.os.Process.myPid() +
-                " existing=" + (peer != null));
         if (peer != null) return;
         try {
             File logs = new File(getNoBackupFilesDir(), "host-logs");
@@ -176,7 +174,6 @@ public final class HostService extends Service implements HostPeer.Listener,
                 return;
             }
             peer = created;
-            Log.i("CrossDeskHost", "peer created id=" + created.deviceId());
             created.setTrustPolicy(trust.required());
             status = "等待控制端连接";
             trustTicker.removeCallbacks(trustTick);

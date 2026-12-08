@@ -181,10 +181,6 @@ final class HostRoot {
                     direct.put(bytes);
                     direct.flip();
                     ++frames;
-                    if (frames % 30 == 1) {
-                        android.util.Log.i("CrossDeskHost", "root frame " + w + "x" + h
-                                + " #" + frames);
-                    }
                     FrameSink target = sink;
                     if (target != null) {
                         target.onRootFrame(direct, w, h, stride,
