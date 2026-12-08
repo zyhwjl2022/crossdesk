@@ -1085,11 +1085,9 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     private func publishVisiblePointerBounds() {
-        mouseInput?.visibleRect = visibleNormalizedRect
-        if let pointer = mouseInput?.virtualPointer {
-            // Re-clamp: zooming can scroll the current pointer out of view.
-            mouseInput?.position(x: Float(pointer.x), y: Float(pointer.y))
-        }
+        let rect = visibleNormalizedRect
+        guard mouseInput?.visibleRect != rect else { return }
+        mouseInput?.visibleRect = rect
     }
 
     private func renderRect() -> CGRect? {
