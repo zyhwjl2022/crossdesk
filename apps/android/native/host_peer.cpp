@@ -5,6 +5,7 @@
 #include "host_peer.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <mutex>
@@ -21,6 +22,7 @@
 #include <libyuv.h>
 #include <nlohmann/json.hpp>
 #include <mobile_device_trust.h>
+#include <openssl/rand.h>
 #include <android/log.h>
 #include <minirtc.h>
 #include <stream_names.h>
@@ -200,15 +202,20 @@ struct HostPeer::Impl {
   std::mutex trust_mutex;
   std::unique_ptr<TrustState> trust_state;
 
-  static std::string MakeNonce(uint32_t counter) {
-    // Deterministic from the device key and a counter; uniqueness per session
-    // is what the protocol needs.
-    char buffer[96];
-    std::snprintf(buffer, sizeof(buffer), "%08x-%08x-%llx",
-                  counter, static_cast<unsigned>(std::chrono::steady_clock::now()
-                      .time_since_epoch().count() & 0xffffffffu),
-                  static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(&counter)));
-    return buffer;
+  // The challenge nonce is 32 random bytes as 64 lowercase hex characters, the
+  // exact shape every controller validates before signing. A dashed, shortened
+  // nonce made iOS return an empty proof and the handshake timed out.
+  static std::string MakeNonce() {
+    std::array<unsigned char, 32> bytes{};
+    if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) return {};
+    std::string hex;
+    hex.reserve(64);
+    for (unsigned char byte : bytes) {
+      constexpr char digits[] = "0123456789abcdef";
+      hex.push_back(digits[byte >> 4]);
+      hex.push_back(digits[byte & 15]);
+    }
+    return hex;
   }
 
   void BeginTrust() {
@@ -217,7 +224,7 @@ struct HostPeer::Impl {
     auto& state = *trust_state;
     state.gated = trust_required.load();
     state.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    state.nonce = MakeNonce(++nonce_counter);
+    state.nonce = MakeNonce();
   }
 
   void ForgetTrust() {
@@ -423,7 +430,7 @@ struct HostPeer::Impl {
     }
   }
 
-  uint32_t nonce_counter = 0;
+
 
   void SendControl(const std::string& message) {
     if (!peer || remote_id.empty() || message.empty()) return;
