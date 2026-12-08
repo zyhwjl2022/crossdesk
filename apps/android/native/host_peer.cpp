@@ -685,6 +685,14 @@ struct HostPeer::Impl {
     }
     const auto document = json::parse(data, data + size, nullptr, false);
     if (!document.is_object()) return;
+    // Anything the controller sends with a string type that the host does not
+    // understand is still worth surfacing: a controller proof arriving on an
+    // unexpected channel must not disappear silently.
+    if (document.contains("type") && document["type"].is_string()) {
+      __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
+                          "controller message type=%s",
+                          document["type"].get<std::string>().c_str());
+    }
     if (document.value("type", nlohmann::json{}) == "deskhub_preview") {
       HandlePreview(document, remote, remote_size);
       return;
