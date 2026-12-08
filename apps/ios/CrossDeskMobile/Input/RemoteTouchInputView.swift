@@ -220,6 +220,8 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     }
     var sendTouch: (([[NSNumber]]) -> Void)?
     private var contactIDs: [ObjectIdentifier: Int] = [:]
+    /// Last known picture position per active contact id.
+    private var liveContacts: [Int: (Float, Float)] = [:]
     var nativeTouch = false {
         didSet { if oldValue && !nativeTouch { cancelContacts() } }
     }
@@ -235,36 +237,61 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
                           NSNumber(value: 0.0), NSNumber(value: 0.0)])
         }
         contactIDs.removeAll()
+        liveContacts.removeAll()
         if !frame.isEmpty { sendTouch?(frame) }
         sendTouch?([])
     }
 
+    /// Sends one frame describing **every** finger currently down.
+    ///
+    /// The protocol is a full-state snapshot: a host turns the contacts it receives
+    /// into exactly that many pointers, so a frame carrying only the finger that
+    /// moved makes the others vanish. That is why a second finger never reached the
+    /// remote — each move mentioned just one contact.
     private func forward(_ touches: Set<UITouch>, phase: Int) {
         guard nativeTouch else { return }
         guard let rect = renderRect(), !rect.isEmpty else { cancelContacts(); return }
-        var frame: [[NSNumber]] = []
+
+        // Fold this batch into the tracked set.
+        var lifting: Set<ObjectIdentifier> = []
         for touch in touches where touch.type == .direct {
             let key = ObjectIdentifier(touch)
-            let p = touch.location(in: self)
+            let point = normalise(touch.location(in: self), in: rect)
             if phase == 0 {
-                guard rect.contains(p), let id = (0..<10).first(where: { !contactIDs.values.contains($0) }) else { continue }
+                guard contactIDs[key] == nil,
+                      let id = (0..<10).first(where: { liveContacts[$0] == nil })
+                else { continue }
                 contactIDs[key] = id
+                liveContacts[id] = (point.0, point.1)
+            } else if let id = contactIDs[key] {
+                if phase >= 2 { lifting.insert(key) }
+                liveContacts[id] = (point.0, point.1)
             }
-            guard let id = contactIDs[key] else { continue }
-            // A tracked finger keeps reporting even when it slides outside the
-            // picture. Skipping it dropped the `up` that ends the touch, and the
-            // host was left holding a contact that never lifted. Coordinates are
-            // clamped, so the host sees the same finger at the edge.
-            let x = min(1, max(0, (p.x - rect.minX) / rect.width))
-            let y = min(1, max(0, (p.y - rect.minY) / rect.height))
-            frame.append([NSNumber(value: id), NSNumber(value: phase),
-                          NSNumber(value: Double(x)), NSNumber(value: Double(y))])
-            if phase >= 2 { contactIDs.removeValue(forKey: key) }
         }
-        if !frame.isEmpty {
-            if mouseInput?.showsHardwareCursor == true { mouseInput?.showsHardwareCursor = false }
-            sendTouch?(frame)
+
+        var frame: [[NSNumber]] = []
+        for (id, point) in liveContacts.sorted(by: { $0.key < $1.key }) {
+            let ending = lifting.contains { contactIDs[$0] == id }
+            let contactPhase = ending ? max(phase, 2) : phase
+            frame.append([NSNumber(value: id), NSNumber(value: contactPhase),
+                          NSNumber(value: Double(point.0)), NSNumber(value: Double(point.1))])
         }
+
+        for key in lifting {
+            if let id = contactIDs[key] { liveContacts[id] = nil }
+            contactIDs[key] = nil
+        }
+
+        guard !frame.isEmpty else { return }
+        if mouseInput?.showsHardwareCursor == true { mouseInput?.showsHardwareCursor = false }
+        sendTouch?(frame)
+    }
+
+    /// Picture coordinates for a touch, clamped to its edges so a finger sliding
+    /// outside still reports a usable position instead of vanishing.
+    private func normalise(_ point: CGPoint, in rect: CGRect) -> (Float, Float) {
+        (Float(min(1, max(0, (point.x - rect.minX) / rect.width))),
+         Float(min(1, max(0, (point.y - rect.minY) / rect.height))))
     }
 
     let keyboard = RemotePhysicalKeyboard()
@@ -605,6 +632,12 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        // Native touch forwards every finger verbatim through touchesBegan/Moved/
+        // Ended. A recognizer that takes an event also cancels those touches
+        // (cancelsTouchesInView defaults to true), which is why a second finger
+        // stopped being forwarded: the two-finger pan claimed it and the surface
+        // received a cancel instead. Keep every recognizer out of the way here.
+        if nativeTouch { return false }
         if let pan = gestureRecognizer as? UIPanGestureRecognizer, !pan.allowedScrollTypesMask.isEmpty {
             return hardwareEnabled && event.type == .scroll
         }
