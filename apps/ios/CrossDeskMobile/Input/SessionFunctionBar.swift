@@ -37,7 +37,7 @@ struct SessionFunctionBar: View {
     private static let desktopRowHeight: CGFloat = 64
     /// Android shows icons only, so its row is just the icon slot plus padding.
     private static let androidRowHeight: CGFloat = androidReservedHeight
-    private static let iconSize: CGFloat = 40
+    private static let iconSize: CGFloat = 52
     /// Fixed box both bottom icons are scaled into, so a symbol and a bitmap end
     /// up the same visual size.
     /// Visible height of a symbol, and the frame the padded APK bitmap needs to
@@ -49,11 +49,11 @@ struct SessionFunctionBar: View {
     private static let iconLiftAboveRow: CGFloat = 40
     /// Both pointer keys are drawn this much closer to the middle than the seam.
     private static let iconInsetTowardsCentre: CGFloat = 10
-    private static let wheelTrackHeight: CGFloat = 90
+    private static let wheelTrackHeight: CGFloat = 117
     private static let wheelLiftAboveRow: CGFloat = 160
     /// The track is exactly as wide as the wheel it holds (72x102 at 30 pt high
     /// is about 21 pt), so it reads as a slot rather than a panel.
-    private static let wheelColumnWidth: CGFloat = 22
+    private static let wheelColumnWidth: CGFloat = 28.6
     private var rowHeight: CGFloat {
         layout == .android ? Self.androidRowHeight : Self.desktopRowHeight
     }
@@ -62,6 +62,12 @@ struct SessionFunctionBar: View {
     private var containerHeight: CGFloat {
         layout == .android ? rowHeight : rowHeight + Self.wheelLiftAboveRow + Self.wheelTrackHeight
     }
+
+    /// Half of each artwork's original size. Positions anchor to these, so an
+    /// enlargement grows the icon around a fixed centre instead of moving it.
+    private static let pointerCenterInset: CGFloat = 20
+    private static let wheelCenterInset: CGFloat = 11
+    private static let wheelTrackCenterInset: CGFloat = 45
 
     private var leftSeam: CGFloat {
         layout == .android ? Self.androidSeams.0 : Self.desktopSeams.0
@@ -111,17 +117,17 @@ struct SessionFunctionBar: View {
                         click(left: true)
                     }
                     .position(x: width * leftSeam + Self.iconInsetTowardsCentre,
-                              y: dockTop - Self.iconLiftAboveRow - Self.iconSize / 2)
+                              y: dockTop - Self.iconLiftAboveRow - Self.pointerCenterInset)
 
                     iconKey("FunctionKeyRight", label: NSLocalizedString("右键", comment: "")) {
                         click(left: false)
                     }
                     .position(x: width * rightSeam - Self.iconInsetTowardsCentre,
-                              y: dockTop - Self.iconLiftAboveRow - Self.iconSize / 2)
+                              y: dockTop - Self.iconLiftAboveRow - Self.pointerCenterInset)
 
                     wheelKey
-                        .position(x: width - Self.wheelColumnWidth / 2 - 12,
-                                  y: dockTop - Self.wheelLiftAboveRow - Self.wheelTrackHeight / 2)
+                        .position(x: width - Self.wheelCenterInset - 12,
+                                  y: dockTop - Self.wheelLiftAboveRow - Self.wheelTrackCenterInset)
                 }
             }
         }
@@ -221,7 +227,7 @@ struct SessionFunctionBar: View {
 /// visual readout that springs back when the finger lifts.
 private struct WheelTrack: View {
     let mouse: RemoteMouseInput
-    private static let wheelHeight: CGFloat = 30
+    private static let wheelHeight: CGFloat = 39
     private static let trackHeight: CGFloat = 90
     @State private var offset: CGFloat = 0
     @State private var lastTranslation: CGFloat = 0
