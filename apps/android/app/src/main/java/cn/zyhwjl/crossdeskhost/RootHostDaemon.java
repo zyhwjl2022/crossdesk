@@ -183,6 +183,15 @@ public final class RootHostDaemon {
             panel[0] = size.x;
             panel[1] = size.y;
             panel[2] = metrics.densityDpi;
+            // Injection coordinates are normalised, so the injector has to know the
+            // panel size before it can turn one into a pixel. Without this it fell
+            // back to its 1080x2400 placeholder and every touch landed short: on a
+            // 1440x3200 panel only the first 75% of the screen was reachable.
+            // Send the dimensions in the current rotation, because that is the
+            // space the injected MotionEvent lives in.
+            int injectWidth = landscape ? size.y : size.x;
+            int injectHeight = landscape ? size.x : size.y;
+            injector.inject("{\"screen\":{\"w\":" + injectWidth + ",\"h\":" + injectHeight + "}}");
             display = createMirrorDisplay(surfaceWidth, surfaceHeight, reader.getSurface());
             if (display == null) {
                 fatal("mirror display rejected");
