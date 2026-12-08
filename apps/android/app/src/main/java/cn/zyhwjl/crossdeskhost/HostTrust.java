@@ -76,12 +76,6 @@ final class HostTrust {
         return false;
     }
 
-    boolean containsDeviceId(String deviceId) {
-        if (deviceId == null || deviceId.isEmpty()) return false;
-        for (Device device : list()) if (device.deviceId.equals(deviceId)) return true;
-        return false;
-    }
-
     /** Adds or replaces by public key; returns false when full or invalid. */
     boolean add(Device device) {
         if (device == null || !isHex(device.publicKey, 32)) return false;

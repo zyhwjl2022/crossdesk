@@ -34,7 +34,6 @@ struct JavaPlatform final : crossdesk::android_host::HostPlatform {
   jmethodID event = nullptr;
   jmethodID trust_required = nullptr;
   jmethodID is_trusted = nullptr;
-  jmethodID is_trusted_device = nullptr;
   jmethodID verify_proof = nullptr;
   jmethodID trust_message = nullptr;
   Bridge* bridge = nullptr;
@@ -113,22 +112,6 @@ struct JavaPlatform final : crossdesk::android_host::HostPlatform {
   bool TrustRequired() const override {
     return CallBool(trust_required, nullptr);
   }
-  bool IsTrustedDeviceId(const std::string& device_id) const override {
-    if (!is_trusted_device) return false;
-    JNIEnv* env = nullptr;
-    bool attached = false;
-    if (!Prepare(env, attached)) return false;
-    jstring value = env->NewStringUTF(device_id.c_str());
-    jboolean result = JNI_FALSE;
-    if (value) {
-      result = env->CallBooleanMethod(owner, is_trusted_device, value);
-      env->DeleteLocalRef(value);
-    }
-    if (env->ExceptionCheck()) { env->ExceptionClear(); result = JNI_FALSE; }
-    if (attached) g_vm->DetachCurrentThread();
-    return result == JNI_TRUE;
-  }
-
   bool IsTrusted(const std::string& public_key) const override {
     JNIEnv* env = nullptr;
     bool attached = false;
@@ -205,8 +188,6 @@ Java_cn_zyhwjl_crossdeskhost_HostPeer_nCreate(
   bridge->platform->event = env->GetMethodID(cls, "onHostEvent", "(ILjava/lang/String;)V");
   bridge->platform->trust_required = env->GetMethodID(cls, "hostTrustRequired", "()Z");
   bridge->platform->is_trusted = env->GetMethodID(cls, "hostIsTrusted", "(Ljava/lang/String;)Z");
-  bridge->platform->is_trusted_device =
-      env->GetMethodID(cls, "hostIsTrustedDeviceId", "(Ljava/lang/String;)Z");
   bridge->platform->trust_message = env->GetMethodID(cls, "hostTrustMessage",
       "(Ljava/lang/String;)V");
   bridge->platform->verify_proof = env->GetMethodID(cls, "hostVerifyProof",

@@ -267,8 +267,6 @@ struct HostPeer::Impl {
 
   bool HandleTrustMessage(const char* data, size_t size) {
     if (!data || size == 0 || size > 4096) return false;
-    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                        "HandleTrustMessage size=%zu", size);
     const auto message = json::parse(data, data + size, nullptr, false);
     if (!message.is_object()) return false;
     const auto type = message.value("type", std::string());
@@ -311,10 +309,6 @@ struct HostPeer::Impl {
         // platform verifies it through the socket helper that owns the key.
         trusted = well_formed && platform->VerifyProof(
             std::string(data, size), state.nonce, public_key, name, device_id);
-        __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                            "trust verify key=%s well_formed=%d trusted=%d",
-                            public_key.c_str(), well_formed ? 1 : 0,
-                            trusted ? 1 : 0);
         state.verified = trusted;
         state.public_key = public_key;
         state.name = name;
@@ -343,7 +337,21 @@ struct HostPeer::Impl {
     __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
                         "trust accepted key=%s id=%s", public_key.c_str(),
                         device_id.c_str());
-    AdmitController();
+    trust_allowed = true;
+    if (peer && !remote_id.empty()) {
+      MiniRtcUpdateVideoSettings(peer, remote_id.data(), remote_id.size(),
+                                 MiniRtcVideoQualityMedium, 30,
+                                 MiniRtcVideoDegradationPreference::Balanced);
+      MiniRtcUpdateVideoBitrateLimit(peer, remote_id.data(), remote_id.size(),
+                                     2000000);
+      MiniRtcSetVideoSendPaused(peer, remote_id.data(), remote_id.size(), false);
+    }
+    host_info_retry_until =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    Explain(true);
+    RequestKeyframe();
+    ResendLastFrame();
+    platform->OnConnection(true, remote_id);
     platform->OnControllerTrusted(public_key, name, device_id);
     return true;
   }
@@ -388,19 +396,8 @@ struct HostPeer::Impl {
     }
     if (!action) return;
     if (action->reject) {
-      if (action->reason == "proof_timeout") {
-        // Compatibility fallback: an installed iOS build that predates the
-        // proof responder still identifies itself with the device id recorded
-        // in the trusted list. Admit that same device instead of failing it.
-        std::string device = remote_id;
-        if (device.rfind("C-", 0) == 0) device = device.substr(2);
-        if (platform->IsTrustedDeviceId(device)) {
-          __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                              "trust fallback by device id %s", device.c_str());
-          AdmitController();
-          return;
-        }
-      }
+      // Answering, not administering: an unproven controller never gets the
+      // device, but the session itself stays up so nothing is torn down.
       platform->OnControllerRejected(remote_id, action->reason);
       SendHostInformation();
       RequestKeyframe();
@@ -489,24 +486,6 @@ struct HostPeer::Impl {
     status.resolution_change.resolution = {width, height};
     const auto message = status.to_json();
     SendControl(message);
-  }
-
-  void AdmitController() {
-    if (trust_allowed.exchange(true)) return;
-    if (peer && !remote_id.empty()) {
-      MiniRtcUpdateVideoSettings(peer, remote_id.data(), remote_id.size(),
-                                 MiniRtcVideoQualityMedium, 30,
-                                 MiniRtcVideoDegradationPreference::Balanced);
-      MiniRtcUpdateVideoBitrateLimit(peer, remote_id.data(), remote_id.size(),
-                                     2000000);
-      MiniRtcSetVideoSendPaused(peer, remote_id.data(), remote_id.size(), false);
-    }
-    host_info_retry_until =
-        std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    Explain(true);
-    RequestKeyframe();
-    ResendLastFrame();
-    platform->OnConnection(true, remote_id);
   }
 
   void HandleAction(const RemoteAction& action) {
@@ -637,10 +616,6 @@ struct HostPeer::Impl {
             // a frame path is reached before the proof.
             MiniRtcSetVideoSendPaused(peer, remote.data(), remote.size(), true);
           }
-          // The iOS controller only wires its trust response after it has seen
-          // the host information. Send the metadata (never pixels or input) so
-          // it can answer the challenge; the session itself stays unannounced.
-          SendHostInformation();
           SendTrustChallenge();
         }
         break;
@@ -674,10 +649,6 @@ struct HostPeer::Impl {
           trust["type"].is_string()) {
         const auto type = trust["type"].get<std::string>();
         if (type == "device_trust_proof" || type == "device_trust_challenge") {
-          __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
-                              "trust message %s from %.*s", type.c_str(),
-                              static_cast<int>(remote_size),
-                              remote ? remote : "");
           platform->ForwardTrustMessage(std::string(data, size));
           return;
         }
