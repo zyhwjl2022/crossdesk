@@ -101,8 +101,10 @@ jobs:
     name: Build and publish arm64 Android app
     needs: resolve-version
     runs-on: ubuntu-24.04
-    # Matches upstream: a cold cache compiles every native dependency once.
-    timeout-minutes: 120
+    # A cold cache compiles every native dependency once and exceeded 90
+    # minutes on the first run; a warm cache finishes in minutes, so the
+    # ceiling only costs anything when the build is genuinely this slow.
+    timeout-minutes: 180
     env:
       VERSION: ${{ needs.resolve-version.outputs.version }}
     steps:
