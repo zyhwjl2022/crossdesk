@@ -165,6 +165,7 @@ struct HostPeer::Impl {
   std::atomic<uint32_t> privacy_revision{0};
   std::mutex frame_mutex;
   std::vector<std::uint8_t> nv12;
+  std::vector<std::uint8_t> nv12_crop;
 
   // Controller trust mirrors the desktop host: the controller must prove
   // possession of its device key within 10 s, and the proof is only accepted
@@ -589,9 +590,86 @@ struct HostPeer::Impl {
     if (peer) MiniRtcRequestVideoKeyFrame(peer, kDisplayStream);
   }
 
+  // Encode size follows the physical display aspect ratio. The mirror surface
+  // is portrait 864x1920 but represents a 1440x3200 panel (21:9-ish), so the
+  // frame is centre-cropped to the panel's ratio; otherwise the controller
+  // stretches it and the picture looks squashed.
+  void ApplyAspect(int* width, int* height) const {
+    const int panel_width = options.display_width;
+    const int panel_height = options.display_height;
+    if (panel_width < 2 || panel_height < 2 || *width < 2 || *height < 2) return;
+    const bool portrait = *height >= *width;
+    const int panel_long = portrait ? panel_height : panel_width;
+    const int panel_short = portrait ? panel_width : panel_height;
+    const int crop_x = *width;
+    const int crop_y = std::max(2, (*width * panel_long / panel_short) & ~1);
+    const int crop_x2 = std::max(2, (*height * panel_short / panel_long) & ~1);
+    const int crop_y2 = *height;
+    if (portrait) {
+      *height = std::min(crop_y, crop_y2);
+    } else {
+      *width = std::min(crop_x2, crop_x);
+    }
+    *width = std::max(2, *width & ~1);
+    *height = std::max(2, *height & ~1);
+  }
+
+  // Copies the centred visible window of a source NV12 frame into `out`.
+  static void CropNv12(const std::uint8_t* source, int source_width,
+                       int source_height, std::uint8_t* out, int width,
+                       int height) {
+    const int crop_x = ((source_width - width) / 2) & ~1;
+    const int crop_y = ((source_height - height) / 2) & ~1;
+    if (crop_x < 0 || crop_y < 0 || width <= 0 || height <= 0) return;
+    for (int row = 0; row < height; ++row) {
+      std::memcpy(out + static_cast<size_t>(row) * width,
+                  source + static_cast<size_t>(crop_y + row) * source_width +
+                      crop_x,
+                  static_cast<size_t>(width));
+    }
+    std::uint8_t* uv_out = out + static_cast<size_t>(width) * height;
+    const std::uint8_t* uv_source =
+        source + static_cast<size_t>(source_width) * source_height;
+    for (int row = 0; row < height / 2; ++row) {
+      std::memcpy(uv_out + static_cast<size_t>(row) * width,
+                  uv_source +
+                      static_cast<size_t>(crop_y / 2 + row) * source_width +
+                      crop_x,
+                  static_cast<size_t>(width));
+    }
+  }
+
+  void ApplyPanelSize(int width, int height, int density) {
+    const int panel_width = std::max(2, width & ~1);
+    const int panel_height = std::max(2, height & ~1);
+    const bool unchanged = panel_width == options.display_width &&
+                           panel_height == options.display_height;
+    options.display_width = panel_width;
+    options.display_height = panel_height;
+    options.display_density = std::max(1, density);
+    if (unchanged) return;
+    const bool was_connected = connected;
+    display_width = panel_width;
+    display_height = panel_height;
+    display_density = options.display_density;
+    platform->OnDisplayConfigured(display_width, display_height,
+                                  display_density);
+    if (was_connected) {
+      SendHostInformation();
+      RequestKeyframe();
+    }
+  }
+
   void ConfigureDisplay(int width, int height, int density) {
-    display_width = std::max(2, width & ~1);
-    display_height = std::max(2, height & ~1);
+    const int panel_width = std::max(2, width & ~1);
+    const int panel_height = std::max(2, height & ~1);
+    const bool unchanged = panel_width == display_width.load() &&
+                           panel_height == display_height.load();
+    options.display_width = panel_width;
+    options.display_height = panel_height;
+    if (unchanged) return;
+    display_width = panel_width;
+    display_height = panel_height;
     display_density = std::max(1, density);
     platform->OnDisplayConfigured(display_width, display_height,
                                   display_density);
@@ -643,7 +721,9 @@ int HostPeer::Start() {
   if (!d.options.certificate_bundle.empty()) {
     setenv("SSL_CERT_FILE", d.options.certificate_bundle.c_str(), 1);
   }
-  MiniRtcConfigureLogging(MiniRtcLogOff, nullptr, nullptr);
+  // MiniRTC's own log carries no credentials (peer ids only); keep it so the
+  // encoder/negotiation failures can be diagnosed on the device.
+  MiniRtcConfigureLogging(MiniRtcLogInfo, nullptr, nullptr);
 
   MiniRtcParams params{};
   std::snprintf(params.signal_server_ip, sizeof(params.signal_server_ip), "%s",
@@ -708,21 +788,32 @@ void HostPeer::PushFrame(const std::uint8_t* bgra, int width, int height,
     return;
   width &= ~1;
   height &= ~1;
+  std::lock_guard<std::mutex> lock(d.frame_mutex);
   const size_t y_size = static_cast<size_t>(width) * height;
   const size_t total = y_size + y_size / 2;
-  std::lock_guard<std::mutex> lock(d.frame_mutex);
   if (d.nv12.size() != total) d.nv12.resize(total);
-  std::uint8_t* y = d.nv12.data();
-  std::uint8_t* uv = y + y_size;
-  if (libyuv::ABGRToNV12(bgra, row_stride_bytes, y, width, uv, width, width,
-                         height) != 0)
+  if (libyuv::ABGRToNV12(bgra, row_stride_bytes, d.nv12.data(), width,
+                         d.nv12.data() + y_size, width, width, height) != 0)
     return;
 
+  int encode_width = width;
+  int encode_height = height;
+  d.ApplyAspect(&encode_width, &encode_height);
+  const std::uint8_t* pixels = d.nv12.data();
+  if (encode_width != width || encode_height != height) {
+    const size_t encode_y = static_cast<size_t>(encode_width) * encode_height;
+    const size_t encode_total = encode_y + encode_y / 2;
+    if (d.nv12_crop.size() != encode_total) d.nv12_crop.resize(encode_total);
+    Impl::CropNv12(d.nv12.data(), width, height, d.nv12_crop.data(),
+                   encode_width, encode_height);
+    pixels = d.nv12_crop.data();
+  }
+
   MiniRtcVideoFrame frame{};
-  frame.data = reinterpret_cast<const char*>(d.nv12.data());
-  frame.size = d.nv12.size();
-  frame.width = static_cast<uint32_t>(width);
-  frame.height = static_cast<uint32_t>(height);
+  frame.data = reinterpret_cast<const char*>(pixels);
+  frame.size = static_cast<size_t>(encode_width) * encode_height * 3 / 2;
+  frame.width = static_cast<uint32_t>(encode_width);
+  frame.height = static_cast<uint32_t>(encode_height);
   frame.captured_timestamp =
       captured_micros ? captured_micros : MiniRtcGetSystemTimeMicros(d.peer);
   const int sent = MiniRtcSendVideoFrame(d.peer, &frame, kDisplayStream);
@@ -735,13 +826,17 @@ void HostPeer::PushFrame(const std::uint8_t* bgra, int width, int height,
   if (count % 30 == 1) {
     __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostVideo",
                         "push #%llu %dx%d stride=%d sent=%d",
-                        static_cast<unsigned long long>(count), width, height,
-                        row_stride_bytes, sent);
+                        static_cast<unsigned long long>(count), encode_width,
+                        encode_height, row_stride_bytes, sent);
   }
 }
 
 void HostPeer::ConfigureDisplay(int width, int height, int density) {
   if (impl_) impl_->ConfigureDisplay(width, height, density);
+}
+
+void HostPeer::ApplyPanelSize(int width, int height, int density) {
+  if (impl_) impl_->ApplyPanelSize(width, height, density);
 }
 
 void HostPeer::RequestKeyFrame() {

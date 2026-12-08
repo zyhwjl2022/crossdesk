@@ -21,6 +21,7 @@ final class HostRoot {
     interface FrameSink {
         void onRootFrame(ByteBuffer bgra, int width, int height, int rowStride,
                          long timestampUs, String identity);
+        void onPanelSize(int width, int height, int density);
     }
 
     private static final int MAX_FRAME_BYTES = 1920 * 1920 * 4;
@@ -151,6 +152,19 @@ final class HostRoot {
                     }
                     continue;
                 }
+                if (line.startsWith("D ")) {
+                    String[] parts = line.split(" ");
+                    if (parts.length == 4) {
+                        try {
+                            int panelWidth = Integer.parseInt(parts[1]);
+                            int panelHeight = Integer.parseInt(parts[2]);
+                            int density = Integer.parseInt(parts[3]);
+                            FrameSink target = sink;
+                            if (target != null) target.onPanelSize(panelWidth, panelHeight, density);
+                        } catch (NumberFormatException ignored) { }
+                    }
+                    continue;
+                }
                 if (!line.startsWith("F ")) continue;
                 String[] parts = line.split(" ");
                 if (parts.length != 5) continue;
@@ -201,6 +215,18 @@ final class HostRoot {
 
     synchronized void stop() {
         ready = false;
+        // app_process is exec'd from su/sh; destroy() only reaps the first child,
+        // so ask the helper to exit and then kill the remaining tree.
+        try {
+            if (writer != null) {
+                writer.flush();
+            }
+        } catch (Exception ignored) { }
+        try {
+            new ProcessBuilder("su", "-c",
+                    "for p in $(pgrep -f cn.zyhwjl.crossdeskhost.RootHostDaemon); do kill -9 $p; done")
+                    .start().waitFor();
+        } catch (Exception ignored) { }
         if (io != null) {
             io.interrupt();
             io = null;

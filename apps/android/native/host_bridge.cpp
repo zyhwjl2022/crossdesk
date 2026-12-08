@@ -271,6 +271,14 @@ Java_cn_zyhwjl_crossdeskhost_HostPeer_nConfigureDisplay(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_cn_zyhwjl_crossdeskhost_HostPeer_nApplyPanelSize(JNIEnv*, jclass, jlong handle,
+                                                      jint width, jint height,
+                                                      jint density) {
+  if (auto* bridge = From(handle); bridge && bridge->peer)
+    bridge->peer->ApplyPanelSize(width, height, density);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_cn_zyhwjl_crossdeskhost_HostPeer_nRequestKeyFrame(JNIEnv*, jclass,
                                                        jlong handle) {
   if (auto* bridge = From(handle); bridge && bridge->peer)

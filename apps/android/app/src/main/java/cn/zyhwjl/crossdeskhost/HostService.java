@@ -54,14 +54,17 @@ public final class HostService extends Service implements HostPeer.Listener,
     private final Runnable watchdogTick = new Runnable() {
         @Override public void run() {
             try {
-                // The root helper dies with su or the app process; recreate it when
-                // frames stop arriving while a controller is connected.
-                boolean stale = root == null || !root.ready() ||
-                        (connected && System.currentTimeMillis() - lastRootFrameAt > 15000);
-                if (stale) {
-                    Log.w("CrossDeskHost", "root helper stale, restarting");
+                // Recreate the helper only when it died or stopped producing frames
+                // after it had already delivered some. A brand-new connection has
+                // no frames yet, so that case must not trigger a restart.
+                final long now = System.currentTimeMillis();
+                final boolean helperDown = root == null || !root.ready();
+                final boolean framesStalled = lastRootFrameAt > 0 &&
+                        now - lastRootFrameAt > 15000;
+                if (helperDown || framesStalled) {
+                    Log.w("CrossDeskHost", "root helper stale (down=" + helperDown +
+                            ", stalled=" + framesStalled + "), restarting");
                     ensureRoot(true);
-                    lastRootFrameAt = System.currentTimeMillis();
                 }
             } catch (Exception ignored) { }
             watchdog.postDelayed(this, 10000);
@@ -184,15 +187,17 @@ public final class HostService extends Service implements HostPeer.Listener,
      * at the lock screen, so capture lives in the su-launched helper instead.
      */
     private synchronized void ensureRoot(final boolean forceRestart) {
-        if (root != null && root.ready() && !forceRestart) return;
         if (rootStarting) return;
+        if (!forceRestart && root != null && root.ready()) return;
         rootStarting = true;
+        final HostRoot previous = forceRestart ? root : null;
+        if (forceRestart) root = null;
         worker.execute(() -> {
             try {
-            if (forceRestart && root != null) {
-                root.stop();
-                root = null;
-            }
+                if (previous != null) {
+                    previous.stop();
+                    killOrphanHelpers();
+                }
             HostRoot created = new HostRoot();
             boolean started = created.start(this, new HostRoot.FrameSink() {
                 @Override
@@ -210,6 +215,11 @@ public final class HostService extends Service implements HostPeer.Listener,
                     lastRootFrameAt = System.currentTimeMillis();
                 }
 
+                @Override
+                public void onPanelSize(int width, int height, int density) {
+                    HostPeer current = peer;
+                    if (current != null) current.applyPanelSize(width, height, density);
+                }
             });
             if (!started) {
                 status = "root 采集不可用，请确认已授予 su";
@@ -228,6 +238,36 @@ public final class HostService extends Service implements HostPeer.Listener,
                 rootStarting = false;
             }
         });
+    }
+
+    /** The helper forks su/sh/app_process; stop() only reaps the direct child. */
+    private static void killOrphanHelpers() {
+        try {
+            final java.io.File self = new java.io.File("/proc/self");
+            for (java.io.File entry : self.listFiles()) {
+                final String pid = entry.getName();
+                if (!pid.matches("[0-9]+")) continue;
+                final java.io.File cmdline = new java.io.File(entry, "cmdline");
+                final byte[] bytes = readFile(cmdline);
+                if (bytes == null) continue;
+                final String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+                if (text.contains("RootHostDaemon")) {
+                    android.os.Process.killProcess(Integer.parseInt(pid));
+                }
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private static byte[] readFile(java.io.File file) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[512];
+            int read;
+            while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+            return out.toByteArray();
+        } catch (Exception error) {
+            return null;
+        }
     }
 
     private void startProjection(int resultCode, Intent data) {

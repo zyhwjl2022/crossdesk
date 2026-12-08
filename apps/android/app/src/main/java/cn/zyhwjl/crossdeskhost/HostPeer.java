@@ -58,6 +58,10 @@ final class HostPeer {
                 timestampUs);
     }
 
+    void applyPanelSize(int width, int height, int density) {
+        if (handle != 0) nApplyPanelSize(handle, width, height, density);
+    }
+
     void configureDisplay(int width, int height, int density) {
         if (handle != 0) nConfigureDisplay(handle, width, height, density);
     }
@@ -159,6 +163,7 @@ final class HostPeer {
     private static native void nDestroy(long handle);
     private static native boolean nPushFrame(long handle, ByteBuffer frame,
             int width, int height, int rowStride, long timestampUs);
+    private static native void nApplyPanelSize(long handle, int width, int height, int density);
     private static native void nConfigureDisplay(long handle, int width,
             int height, int density);
     private static native void nRequestKeyFrame(long handle);

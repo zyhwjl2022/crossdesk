@@ -56,6 +56,7 @@ public final class RootHostDaemon {
     private int height;
     private int rotation = -1;
     private long frames;
+    private final int[] panel = new int[3];
 
     private RootHostDaemon() throws Exception {
         injector = new HostInjector();
@@ -77,6 +78,10 @@ public final class RootHostDaemon {
             daemon.frameOut = new DataOutputStream(new BufferedOutputStream(
                     new FileOutputStream(FileDescriptor.out), 1 << 20));
             framesOut = daemon.frameOut;
+            if (daemon.panel[0] > 0) {
+                daemon.frameOut.writeBytes("D " + daemon.panel[0] + " " +
+                        daemon.panel[1] + " " + daemon.panel[2] + "\n");
+            }
             daemon.frameOut.writeBytes("READY\n");
             daemon.frameOut.flush();
             daemon.loop();
@@ -173,6 +178,11 @@ public final class RootHostDaemon {
             int surfaceHeight = landscape ? width : height;
             reader = ImageReader.newInstance(surfaceWidth, surfaceHeight,
                     PixelFormat.RGBA_8888, 3);
+            // Report the physical panel as the host display: the mirror surface
+            // is a scaled stand-in and the aspect is taken from the panel.
+            panel[0] = size.x;
+            panel[1] = size.y;
+            panel[2] = metrics.densityDpi;
             display = createMirrorDisplay(surfaceWidth, surfaceHeight, reader.getSurface());
             if (display == null) {
                 fatal("mirror display rejected");

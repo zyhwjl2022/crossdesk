@@ -95,6 +95,8 @@ class HostPeer {
                  int row_stride_bytes, std::uint64_t captured_micros);
 
   void ConfigureDisplay(int width, int height, int density);
+  // Physical panel geometry; the mirrored surface is only a scaled stand-in.
+  void ApplyPanelSize(int width, int height, int density);
   void RequestKeyFrame();
   // Device-trust protocol messages the controller sends over the reliable
   // control stream. Answers them and drives the local trusted-device list.
