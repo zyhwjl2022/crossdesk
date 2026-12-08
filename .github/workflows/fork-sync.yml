@@ -1,7 +1,7 @@
 name: Sync upstream release
 
 # Keeps this fork level with upstream: once a day, look for a new upstream
-# release, merge upstream/mcp into our branch, then build and publish Windows and
+# release, merge upstream/dev into our branch, then build and publish Windows and
 # iOS from that one commit into a single release, crossdesk-v<version>.
 #
 # The two platforms are independent: each decides for itself whether its asset is
@@ -154,7 +154,7 @@ jobs:
         run: |
           set -euo pipefail
           git remote add upstream https://github.com/kunkundi/crossdesk.git
-          git fetch --no-tags upstream mcp
+          git fetch --no-tags upstream dev
 
       - name: Merge upstream into a work branch
         id: merge
@@ -172,7 +172,7 @@ jobs:
           # A partial retry merges again, and that is a no-op when this branch
           # already contains upstream; the work branch then points at the same
           # commit the published assets were built from.
-          if git merge --no-edit upstream/mcp; then
+          if git merge --no-edit upstream/dev; then
             echo "Merged cleanly (or already up to date)"
             exit 0
           fi
@@ -182,8 +182,8 @@ jobs:
           conflicts="$(git diff --name-only --diff-filter=U)"
           unsafe=0
           for file in ${conflicts}; do
-            if git ls-tree upstream/mcp -- "${file}" | grep -q "^160000"; then
-              sha="$(git ls-tree upstream/mcp -- "${file}" | awk '{print $3}')"
+            if git ls-tree upstream/dev -- "${file}" | grep -q "^160000"; then
+              sha="$(git ls-tree upstream/dev -- "${file}" | awk '{print $3}')"
               git update-index --cacheinfo 160000,"${sha}","${file}"
               echo "Resolved submodule ${file} -> ${sha:0:8}"
             else
@@ -200,7 +200,7 @@ jobs:
               echo "Merging upstream release \`${VERSION}\` conflicts outside submodules:"
               echo
               for file in ${conflicts}; do
-                if ! git ls-tree upstream/mcp -- "${file}" | grep -q "^160000"; then
+                if ! git ls-tree upstream/dev -- "${file}" | grep -q "^160000"; then
                   echo "- \`${file}\`"
                 fi
               done
