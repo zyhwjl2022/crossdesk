@@ -1,0 +1,339 @@
+name: Publish fork Android release
+
+# Builds this fork's arm64 Android controller and publishes it into the shared
+# "crossdesk-v<version>" release, alongside the Windows and iOS assets, so one
+# tag describes one commit honestly.
+#
+# The Release APK is signed with the fork's own fixed key (see the
+# ANDROID_KEYSTORE_* secrets): an unsigned APK cannot be installed, and a debug
+# key regenerates on every CI run, which would force an uninstall before each
+# update. Without the secrets the job publishes the debug APK instead so the
+# asset is still installable, and says so in the summary.
+#
+# Run it after merging an upstream release, or to rebuild the current version.
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_version:
+        description: "Version to build, e.g. 1.7.9-20261208. Leave blank to use the latest upstream release."
+        required: false
+        type: string
+      ref:
+        description: "Branch to build from. Leave blank to use the branch this workflow runs on."
+        required: false
+        type: string
+  # Called by fork-sync.yml after merging an upstream release.
+  workflow_call:
+    inputs:
+      upstream_version:
+        description: "Version to build."
+        required: true
+        type: string
+      ref:
+        description: "Branch to build from."
+        required: true
+        type: string
+    outputs:
+      version:
+        description: "The version that was published."
+        value: ${{ jobs.resolve-version.outputs.version }}
+
+permissions:
+  contents: write
+
+# A manual dispatch can race the scheduled sync; both publish the same tag and
+# work branch, so serialise them instead of letting one clobber the other.
+concurrency:
+  group: fork-android-${{ inputs.upstream_version || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  XMAKE_MIN_VERSION: "3.1.1"
+
+jobs:
+  resolve-version:
+    name: Resolve version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      ref: ${{ steps.ref.outputs.ref }}
+    steps:
+      - name: Resolve the branch to build
+        id: ref
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          # A manual dispatch may leave this empty; a caller always sets it.
+          if [[ -n "${REQUESTED}" ]]; then
+            echo "ref=${REQUESTED}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED: ${{ inputs.upstream_version }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${REQUESTED}" ]]; then
+            VERSION="${REQUESTED#v}"
+          else
+            # GitHub publishes the newest non-draft release; the upstream
+            # version endpoint is slower and sometimes truncates its body.
+            # The token matters: the anonymous quota is shared per runner IP.
+            VERSION="$(gh api repos/kunkundi/crossdesk/releases/latest --jq '.tag_name')"
+            VERSION="${VERSION#v}"
+          fi
+          if [[ ! "${VERSION}" =~ ^[0-9]+(\.[0-9]+){1,3}(-[0-9]+-[0-9]{8}|-[0-9]{8}-[0-9]+|-[0-9]+|-[0-9]{8})?$ ]]; then
+            echo "::error::unexpected version: ${VERSION}"
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Building fork Android release for ${VERSION}"
+
+  build-android:
+    name: Build and publish arm64 Android app
+    needs: resolve-version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.resolve-version.outputs.version }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          # A reusable workflow inherits the caller's ref, which may be the
+          # default branch; always build the branch the caller asked for.
+          ref: ${{ needs.resolve-version.outputs.ref }}
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: .github/workflows/fork-android.yml
+
+      - name: Check shared client version
+        if: hashFiles('scripts/version.py') != ''
+        run: python3 scripts/version.py check client
+
+      - name: Install native build tools
+        run: |
+          missing=()
+          for package in build-essential cmake ninja-build pkg-config autoconf automake libtool nasm; do
+            if [[ "$(dpkg-query -W -f='${Status}' "${package}" 2>/dev/null || true)" != "install ok installed" ]]; then
+              missing+=("${package}")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${missing[@]}"
+          fi
+          if ! python3 -c 'import setuptools, wheel, pip' >/dev/null 2>&1; then
+            python3 -m pip install setuptools wheel
+          fi
+
+      # Use an isolated SDK directory so the cache contains only this toolchain,
+      # rather than every SDK/NDK version preinstalled on the runner.
+      - name: Select Android SDK directory
+        run: |
+          echo "ANDROID_HOME=${RUNNER_TEMP}/crossdesk-android-sdk" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${RUNNER_TEMP}/crossdesk-android-sdk" >> "${GITHUB_ENV}"
+
+      - name: Restore Android SDK
+        id: android-sdk-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.ANDROID_HOME }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ubuntu24.04-android-sdk-v1-cli12266719-api36-build36.0.0-ndk28.2.13676358
+
+      - name: Set up Android SDK
+        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "12266719"
+          log-accepted-android-sdk-licenses: false
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358"
+
+      # Save immediately after installation, even if a later APK build fails.
+      - name: Save Android SDK
+        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.ANDROID_HOME }}
+          key: ${{ steps.android-sdk-cache.outputs.cache-primary-key }}
+
+      - name: Add Android tools to PATH
+        run: |
+          echo "${ANDROID_HOME}/cmdline-tools/16.0/bin" >> "${GITHUB_PATH}"
+          echo "${ANDROID_HOME}/platform-tools" >> "${GITHUB_PATH}"
+
+      - name: Install xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: ${{ env.XMAKE_MIN_VERSION }}
+          actions-cache-folder: .xmake-toolchain-cache
+          actions-cache-key: ${{ runner.os }}-${{ runner.arch }}-ubuntu24.04-android-xmake${{ env.XMAKE_MIN_VERSION }}
+
+      - name: Set native dependency cache key
+        id: native-cache-key
+        env:
+          CACHE_ENVIRONMENT: ${{ runner.os }}-${{ runner.arch }}-android-arm64-native-v2-ndk28.2.13676358-api26-xmake${{ env.XMAKE_MIN_VERSION }}-python${{ steps.python.outputs.python-version }}
+          RECIPE_HASH: ${{ hashFiles('apps/android/scripts/build_native.py', 'deps/submodules/minirtc/thirdparty/**') }}
+          DEPENDENCY_HASH: ${{ hashFiles('apps/android/native/xmake.lua', 'deps/submodules/minirtc/xmake.lua') }}
+        run: |
+          prefix="${CACHE_ENVIRONMENT}-image${ImageVersion:?Missing GitHub runner image version}-${RECIPE_HASH}-"
+          printf 'prefix=%s\nkey=%s%s\n' "$prefix" "$prefix" "$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+          if grep -q -- '--configure-only' apps/android/scripts/build_native.py && \
+             grep -q 'package.librarydeps.strict_compatibility' apps/android/scripts/build_native.py; then
+            echo 'incremental=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore native dependencies
+        id: native-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: apps/android/.native/packages
+          key: ${{ steps.native-cache-key.outputs.key }}
+          restore-keys: ${{ steps.native-cache-key.outputs.incremental == 'true' && steps.native-cache-key.outputs.prefix || '' }}
+
+      - name: Prepare native dependencies
+        if: steps.native-cache-key.outputs.incremental == 'true'
+        run: python3 -B apps/android/scripts/build_native.py --configure-only
+
+      - name: Save native dependencies
+        if: steps.native-cache-key.outputs.incremental == 'true' && steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: apps/android/.native/packages
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
+
+      - name: Resolve Android version
+        shell: python
+        env:
+          # The fork's release tag carries our own prefix, but the resolver
+          # speaks upstream's "v<version>" shape; give it exactly that.
+          CROSSDESK_SOURCE_TAG: v${{ needs.resolve-version.outputs.version }}
+        run: |
+          import runpy
+          from pathlib import Path
+          resolver = Path("apps/android/scripts/release_version.py")
+          if not resolver.exists():
+              raise SystemExit("apps/android/scripts/release_version.py is missing")
+          runpy.run_path(str(resolver), run_name="__main__")
+
+      - name: Build arm64 APKs
+        working-directory: apps/android
+        run: |
+          ./gradlew --no-daemon --stacktrace \
+            -PcrossdeskVersionName="${ANDROID_VERSION_NAME}" \
+            -PcrossdeskVersionCode="${ANDROID_VERSION_CODE}" \
+            :app:assembleDebug :app:assembleRelease
+
+      - name: Save native dependencies after the build
+        if: steps.native-cache-key.outputs.incremental != 'true' && steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: apps/android/.native/packages
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+
+      - name: Verify APKs
+        working-directory: apps/android
+        run: |
+          # The app reads versionName; match it to the release filename, including any hotfix.
+          package_version="${ANDROID_ARTIFACT_VERSION#v}"
+          package_version="${package_version%-*}"
+          for APK in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
+            python3 -B test/verify_apk.py "${APK}" \
+              --aapt2 "${ANDROID_HOME}/build-tools/36.0.0/aapt2" \
+              --version-name "${package_version}" --version-code "${ANDROID_VERSION_CODE}"
+          done
+          "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+
+      # One asset only: the APK a user can actually install. A signed Release
+      # APK wins; the debug APK is the fallback when no signing key is
+      # configured, because an unsigned Release APK cannot be installed at all.
+      - name: Align, sign and select the APK
+        id: apk
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          signing_dir="$(mktemp -d "${RUNNER_TEMP}/crossdesk-signing.XXXXXX")"
+          trap 'rm -rf -- "${signing_dir}"' EXIT
+          output="${RUNNER_TEMP}/crossdesk-android-release"
+          mkdir -p "${output}"
+          asset="${output}/crossdesk-android-arm64-v${VERSION}.apk"
+          tools="${ANDROID_HOME}/build-tools/36.0.0"
+
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            if [[ -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_ALIAS:-}" || -z "${ANDROID_KEY_PASSWORD:-}" ]]; then
+              echo "::error::keystore is set but the alias or passwords are missing"
+              exit 1
+            fi
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${signing_dir}/release.p12"
+            "${tools}/zipalign" -P 16 -f 4 \
+              apps/android/app/build/outputs/apk/release/app-release-unsigned.apk \
+              "${signing_dir}/aligned.apk"
+            "${tools}/apksigner" sign \
+              --ks "${signing_dir}/release.p12" --ks-type PKCS12 \
+              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "${asset}" "${signing_dir}/aligned.apk"
+            "${tools}/apksigner" verify --print-certs "${asset}"
+            "${tools}/zipalign" -c -P 16 4 "${asset}"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Signed Release APK with the fork's fixed key." >> "$GITHUB_STEP_SUMMARY"
+          else
+            # Debug builds carry a CI-issued debug certificate: installable, but
+            # each run signs with a different key, so upgrading in place fails.
+            cp apps/android/app/build/outputs/apk/debug/app-debug.apk "${asset}"
+            "${tools}/apksigner" verify "${asset}"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No ANDROID_KEYSTORE_BASE64 secret: published the debug APK, which needs an uninstall before each update." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "asset=${asset}" >> "$GITHUB_OUTPUT"
+          ls -l "${asset}"
+
+      - name: Publish release
+        shell: bash
+        env:
+          ASSET: ${{ steps.apk.outputs.asset }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="crossdesk-v${VERSION}"
+          # The release shell is created once by fork-create-release.yml because
+          # all platforms publish into it in parallel; creating it here would
+          # race. Only upload our own asset, which is additive.
+          if ! gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "::error::release ${TAG} is missing; fork-create-release.yml must run first"
+            exit 1
+          fi
+          gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" "${ASSET}" --clobber

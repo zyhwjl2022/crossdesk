@@ -51,6 +51,7 @@ jobs:
       needed: ${{ steps.decide.outputs.needed }}
       windows_needed: ${{ steps.decide.outputs.windows_needed }}
       ios_needed: ${{ steps.decide.outputs.ios_needed }}
+      android_needed: ${{ steps.decide.outputs.android_needed }}
       branch: ${{ steps.decide.outputs.branch }}
       source_branch: ${{ steps.source.outputs.branch }}
     steps:
@@ -172,22 +173,27 @@ jobs:
 
           WINDOWS_ASSET="crossdesk-win-x64-v${VERSION}.exe"
           IOS_ASSET="crossdesk-ios-arm64-unsigned-${VERSION}.ipa"
+          ANDROID_ASSET="crossdesk-android-arm64-v${VERSION}.apk"
 
           windows_needed=true
           ios_needed=true
+          android_needed=true
           if [[ "${FORCE}" != "true" ]]; then
             if published "${WINDOWS_ASSET}"; then windows_needed=false; fi
             if published "${IOS_ASSET}"; then ios_needed=false; fi
+            if published "${ANDROID_ASSET}"; then android_needed=false; fi
           fi
 
           echo "windows_needed=${windows_needed}" >> "$GITHUB_OUTPUT"
           echo "ios_needed=${ios_needed}" >> "$GITHUB_OUTPUT"
-          if [[ "${windows_needed}" == "false" && "${ios_needed}" == "false" ]]; then
+          echo "android_needed=${android_needed}" >> "$GITHUB_OUTPUT"
+          if [[ "${windows_needed}" == "false" && "${ios_needed}" == "false" && \
+                "${android_needed}" == "false" ]]; then
             echo "needed=false" >> "$GITHUB_OUTPUT"
-            echo "${TAG} already carries both platforms and is contained in ${FORK_BRANCH}; nothing to do"
+            echo "${TAG} already carries every platform and is contained in ${FORK_BRANCH}; nothing to do"
           else
             echo "needed=true" >> "$GITHUB_OUTPUT"
-            echo "Windows build needed: ${windows_needed}; iOS build needed: ${ios_needed}"
+            echo "Build needed: Windows=${windows_needed} iOS=${ios_needed} Android=${android_needed}"
           fi
 
   merge:
@@ -313,16 +319,28 @@ jobs:
       ref: ${{ needs.merge.outputs.branch }}
     secrets: inherit
 
+  build-android:
+    name: Build and publish the arm64 Android app
+    needs: [check, merge, ensure-release]
+    if: needs.check.outputs.android_needed == 'true'
+    uses: ./.github/workflows/fork-android.yml
+    with:
+      upstream_version: ${{ needs.check.outputs.version }}
+      ref: ${{ needs.merge.outputs.branch }}
+    secrets: inherit
+
   promote:
     name: Promote to our branch
-    needs: [check, merge, build-windows, build-ios]
+    needs: [check, merge, build-windows, build-ios, build-android]
     # A skipped build means "already published", which is not a failure. Promote
     # as long as the merge is sound and at least one platform validated it, so a
     # single platform's failure does not discard the merge and force the other
     # platform to rebuild the next day.
     if: >-
       always() && needs.merge.result == 'success'
-      && (needs.build-windows.result != 'failure' || needs.build-ios.result != 'failure')
+      && (needs.build-windows.result != 'failure'
+          || needs.build-ios.result != 'failure'
+          || needs.build-android.result != 'failure')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout our branch
