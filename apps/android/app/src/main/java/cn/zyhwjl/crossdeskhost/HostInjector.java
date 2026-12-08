@@ -80,6 +80,8 @@ final class HostInjector {
         if (screen != null) {
             screenWidth = Math.max(1, screen.optInt("w", screenWidth));
             screenHeight = Math.max(1, screen.optInt("h", screenHeight));
+            android.util.Log.i("CrossDeskHostInput",
+                    "injection panel " + screenWidth + "x" + screenHeight);
             return;
         }
         int type = action.optInt("type", -1);
