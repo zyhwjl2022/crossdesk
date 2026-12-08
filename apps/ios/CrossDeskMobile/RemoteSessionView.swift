@@ -97,23 +97,17 @@ struct RemoteSessionView: View {
 
     var body: some View {
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
-        // No per-platform difference: the picture reaches the same edges whatever
-        // the remote is running. An Android-only inset here was left behind when
-        // the keys stopped reserving a band, and it kept the video short of the
-        // bottom of the screen.
-        let videoEdges: Edge.Set = hasVerticalSystemBar ? .all : (isPhone ? .bottom : [])
+        // Reach every edge, top included. Stopping at the safe area below the
+        // notch left black bands top and bottom, and the picture then sat inside a
+        // larger surface than the one its coordinates were measured against.
+        let videoEdges: Edge.Set = .all
         let mouseLayout = virtualMouseLayout
         ZStack {
             Color.black.ignoresSafeArea()
             GeometryReader { proxy in
-                // The picture keeps the whole surface and the Android keys float
-                // over its bottom edge. Reserving a band meant shrinking the video,
-                // and keeping taps aligned with a shrunken picture proved fragile;
-                // the keys instead take hits only on their icons.
-                let content = proxy.size
                 ZStack(alignment: .topLeading) {
                     if let videoRect = RemoteVideoGeometry.aspectFitRect(
-                        containerSize: content,
+                        containerSize: proxy.size,
                         videoSize: session.displayGeometrySize
                     ) {
                         ZStack(alignment: .topLeading) {
@@ -200,17 +194,14 @@ struct RemoteSessionView: View {
                                                        deltaX: dx, deltaY: dy)
                         }
                     )
-                    .frame(width: content.width, height: content.height)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
                     .allowsHitTesting(!gameActive && session.pixelBuffer != nil)
 
                 }
-                .frame(width: content.width, height: content.height)
+                .frame(width: proxy.size.width, height: proxy.size.height)
                 .clipped()
-                .onAppear { surfaceFrame = CGRect(origin: proxy.frame(in: .global).origin,
-                                                  size: content) }
-                .onValueChange(of: proxy.frame(in: .global)) { frame in
-                    surfaceFrame = CGRect(origin: frame.origin, size: content)
-                }
+                .onAppear { surfaceFrame = proxy.frame(in: .global) }
+                .onValueChange(of: proxy.frame(in: .global)) { surfaceFrame = $0 }
             }
             // Remote pointer coordinates are measured from the left edge of the video.
             .environment(\.layoutDirection, .leftToRight)
