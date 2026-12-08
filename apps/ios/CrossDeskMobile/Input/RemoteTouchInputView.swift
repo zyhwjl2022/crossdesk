@@ -239,6 +239,20 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         sendTouch?([])
     }
 
+    private var lastDiagnostic = ""
+
+    /// Temporary probe: reports what the surface believes its geometry is, so a
+    /// coordinate mismatch can be pinned on the mapping or on the layout.
+    private func touchDiagnosticLog(_ contact: [NSNumber]?, rect: CGRect) {
+        let summary = String(format: "bounds=%.0fx%.0f rect=(%.0f,%.0f %.0fx%.0f) video=%.0fx%.0f scale=%.2f",
+                             bounds.width, bounds.height,
+                             rect.minX, rect.minY, rect.width, rect.height,
+                             videoSize.width, videoSize.height, viewportScale)
+        guard summary != lastDiagnostic else { return }
+        lastDiagnostic = summary
+        NSLog("CrossDesk touch diag: %@", summary)
+    }
+
     private func forward(_ touches: Set<UITouch>, phase: Int) {
         guard nativeTouch else { return }
         guard let rect = renderRect(), !rect.isEmpty else { cancelContacts(); return }
@@ -263,6 +277,7 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
         }
         if !frame.isEmpty {
             if mouseInput?.showsHardwareCursor == true { mouseInput?.showsHardwareCursor = false }
+            touchDiagnosticLog(frame.first, rect: rect)
             sendTouch?(frame)
         }
     }
