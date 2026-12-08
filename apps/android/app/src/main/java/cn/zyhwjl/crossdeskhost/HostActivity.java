@@ -116,8 +116,17 @@ public final class HostActivity extends Activity {
         trustSwitch = new Switch(this);
         trustSwitch.setChecked(trust.required());
         trustSwitch.setOnCheckedChangeListener((button, checked) -> {
-            trust.setRequired(checked);
-            HostService.refreshTrustPolicy();
+            if (checked && trust.list().isEmpty()) {
+                button.setChecked(false);
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("还没有可信设备")
+                        .setMessage("打开后，列表为空会拒绝所有控制端。请先在“管理可信设备”导入控制端配对信息。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("仍然开启", (dialog, which) -> applyTrust(true))
+                        .show();
+                return;
+            }
+            applyTrust(checked);
         });
         trustRow.addView(trustSwitch);
         root.addView(trustRow);
@@ -154,6 +163,12 @@ public final class HostActivity extends Activity {
     protected void onPause() {
         main.removeCallbacks(refresh);
         super.onPause();
+    }
+
+    private void applyTrust(boolean enabled) {
+        trust.setRequired(enabled);
+        if (trustSwitch != null && trustSwitch.isChecked() != enabled) trustSwitch.setChecked(enabled);
+        HostService.refreshTrustPolicy();
     }
 
     private String identityText() {

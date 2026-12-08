@@ -50,6 +50,7 @@ final class HostRecords {
     synchronized void record(String controllerId, List<HostTrust.Device> trustedDevices,
                              String deviceId, String name) {
         if (controllerId == null || controllerId.isEmpty()) return;
+        if (controllerId.startsWith("C-")) controllerId = controllerId.substring(2);
         List<Record> records = list();
         Record existing = null;
         for (Record record : records) {
