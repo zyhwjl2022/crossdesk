@@ -15875,6 +15875,20 @@
       "pt-BR": "Menu",
       "tr": "Menü",
       "he": "תפריט"
+    },
+    "电源": {
+      "zh-Hans": "电源",
+      "en": "Power",
+      "ru": "Питание",
+      "zh-Hant": "電源",
+      "ja": "電源",
+      "ko": "전원",
+      "de": "Ein/Aus",
+      "fr": "Alimentation",
+      "es": "Encendido",
+      "pt-BR": "Energia",
+      "tr": "Güç",
+      "he": "הפעלה"
     }
   },
   "desktop": {
@@ -18014,7 +18028,8 @@
       "黑色",
       "横向滚动",
       "主页",
-      "菜单"
+      "菜单",
+      "电源"
     ],
     "harmony": [
       "OpenFEC 告知",

@@ -1763,7 +1763,14 @@ private struct FloatingSessionMenu: View {
                     // The Android host has no clipboard capability flag, so its
                     // first release ignores an injected text. Offering the button
                     // there would look broken; show it only where it works.
-                    if session.remotePlatform != .android {
+                    if session.remotePlatform == .android {
+                        // Power/screen-lock on the Android host; there is no
+                        // equivalent elsewhere, so it only appears there.
+                        FloatingControlButton(title: NSLocalizedString("电源", comment: ""),
+                                              symbol: "power") {
+                            session.sendAndroidGlobalAction(.power)
+                        }
+                    } else {
                         FloatingControlButton(title: NSLocalizedString("剪贴板", comment: ""),
                                               symbol: "doc.on.clipboard",
                                               action: session.sendClipboard)

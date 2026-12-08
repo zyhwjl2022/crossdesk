@@ -1741,6 +1741,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         case back = 0xA6   // VK_BROWSER_BACK
         case home = 0xAC   // VK_BROWSER_HOME
         case menu = 0x5D   // VK_APPS
+        case power = 0x5F  // VK_SLEEP
     }
 
     func sendAndroidGlobalAction(_ action: AndroidGlobalAction) {

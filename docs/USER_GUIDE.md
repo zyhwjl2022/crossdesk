@@ -377,7 +377,7 @@ iPhone 和 iPad 客户端用于控制远程电脑，当前不能把手机或平�
 
 用 SideStore 侧载时，可在 SideStore 的源地址里加入 `https://github.com/zyhwjl2022/crossdesk/releases/latest/download/source.json`，之后每次本 fork 发布新版本都会显示为可更新，直接在 SideStore 里一键升级（由 SideStore 用你的证书重签，不需要 Apple 账号）。
 
-连接 **Android 被控端**时，iOS 只用触摸操作——底部功能栏变成 **返回 / 主页 / 菜单 / 键盘**，不再显示鼠标指针键和滚轮，外接鼠标也不生效。这样点按、长按、双指手势都直接作为触摸事件交给 Android 处理。
+连接 **Android 被控端**时，iOS 只用触摸操作——底部功能栏变成 **返回 / 主页 / 菜单 / 键盘**，悬浮菜单里另有 **电源** 键（锁屏/电源）。不再显示鼠标指针键和滚轮，外接鼠标也不生效。这样点按、长按、双指手势都直接作为触摸事件交给 Android 处理。
 
 连接 Windows、macOS、Linux 时，屏幕底部贴边常驻一条功能栏：上排是**左键**、**滚轮**、**右键**，下排是**复制**、**粘贴**、**键盘**。复制和粘贴按远端系统发送对应组合键——被控端是 macOS 时发 Command+C / Command+V，Windows 或 Linux 发 Ctrl+C / Ctrl+V。轻点左键或右键即在远端点击一次；**滚轮按住上下拖动**即可连续滚动。
 
