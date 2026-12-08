@@ -261,8 +261,17 @@ struct HostPeer::Impl {
       if (!trust_state) return;
       nonce = trust_state->nonce;
     }
-    SendControl(json{{"type", "device_trust_challenge"}, {"version", 1},
-                     {"nonce", nonce}}.dump());
+    const std::string challenge =
+        json{{"type", "device_trust_challenge"}, {"version", 1}, {"nonce", nonce}}
+            .dump();
+    SendControl(challenge);
+    // Also broadcast on the control stream: the targeted peer id can resolve to
+    // the controller's identity channel, whose data callbacks are not wired to
+    // the RTC handler that answers trust challenges.
+    if (peer) {
+      MiniRtcSendReliableDataFrame(peer, challenge.data(), challenge.size(),
+                                   kControlStream);
+    }
   }
 
   bool HandleTrustMessage(const char* data, size_t size) {
