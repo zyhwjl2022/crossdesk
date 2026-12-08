@@ -311,6 +311,7 @@ struct HostPeer::Impl {
   }
 
   void Tick() {
+    if (!trust_required.load()) return;
     struct Pending {
       std::string nonce;
       bool reject;
