@@ -439,6 +439,3 @@
 "主页" = "Home";
 "菜单" = "Menu";
 "电源" = "Power";
-"设备信任诊断" = "Device trust diagnostics";
-"暂无记录。连接一次被控端后返回查看。" = "No entries yet. Connect to a host once, then come back.";
-"清除记录" = "Clear entries";

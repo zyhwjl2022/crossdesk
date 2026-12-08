@@ -1165,8 +1165,6 @@ private struct ServerSettingsView: View {
     @EnvironmentObject private var appUpdates: AppUpdateChecker
     @ObservedObject var session: RemoteSessionModel
     @State private var profileDeviceID = ""
-    /// Bumped to redraw the trust diagnostics after clearing them.
-    @State private var settingsDiagnosticsRefresh = 0
     @State private var serverConfigurationExpanded = false
     @State private var usesCustomServer: Bool
     @State private var customServerHost: String
@@ -1296,35 +1294,6 @@ private struct ServerSettingsView: View {
                            isOn: $session.ignoresRemoteVersionCheck,
                            help: NSLocalizedString("默认开启。开启后不检查被控端是否为最新版本，也不会弹出升级提示。", comment: ""))
         }
-        // Temporary: trust handshake diagnostics. A sideloaded build cannot be
-        // attached to a console, so the trail is shown here to be copied.
-        Section(NSLocalizedString("设备信任诊断", comment: "")) {
-            let lines = UserDefaults.standard
-                .stringArray(forKey: "CrossDeskTrustDiagnostics") ?? []
-            if lines.isEmpty {
-                Text(NSLocalizedString("暂无记录。连接一次被控端后返回查看。", comment: ""))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else {
-                ScrollView {
-                    Text(lines.joined(separator: "\n"))
-                        .font(.system(size: 11, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 180)
-            }
-            Button(NSLocalizedString("复制", comment: "")) {
-                UIPasteboard.general.string = lines.joined(separator: "\n")
-            }
-            .disabled(lines.isEmpty)
-            Button(NSLocalizedString("清除记录", comment: ""), role: .destructive) {
-                UserDefaults.standard.removeObject(forKey: "CrossDeskTrustDiagnostics")
-                settingsDiagnosticsRefresh += 1
-            }
-            .disabled(lines.isEmpty)
-        }
-        .id(settingsDiagnosticsRefresh)
         Section {
             DisclosureGroup(isExpanded: $serverConfigurationExpanded) {
                 Toggle(NSLocalizedString("使用自定义服务器", comment: ""), isOn: $usesCustomServer)

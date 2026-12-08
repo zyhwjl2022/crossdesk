@@ -15889,48 +15889,6 @@
       "pt-BR": "Energia",
       "tr": "Güç",
       "he": "הפעלה"
-    },
-    "设备信任诊断": {
-      "zh-Hans": "设备信任诊断",
-      "en": "Device trust diagnostics",
-      "ru": "Диагностика доверия устройств",
-      "zh-Hant": "裝置信任診斷",
-      "ja": "デバイス信頼の診断",
-      "ko": "장치 신뢰 진단",
-      "de": "Gerätevertrauen-Diagnose",
-      "fr": "Diagnostic de confiance",
-      "es": "Diagnóstico de confianza",
-      "pt-BR": "Diagnóstico de confiança",
-      "tr": "Cihaz güveni tanılama",
-      "he": "אבחון אמון מכשיר"
-    },
-    "暂无记录。连接一次被控端后返回查看。": {
-      "zh-Hans": "暂无记录。连接一次被控端后返回查看。",
-      "en": "No entries yet. Connect to a host once, then come back.",
-      "ru": "Записей нет. Подключитесь к хосту и вернитесь.",
-      "zh-Hant": "暫無記錄。連接一次被控端後返回查看。",
-      "ja": "記録がありません。ホストに接続してから戻ってください。",
-      "ko": "기록이 없습니다. 호스트에 연결한 뒤 다시 확인하세요.",
-      "de": "Noch keine Einträge. Verbinden Sie sich mit einem Host und kehren Sie zurück.",
-      "fr": "Aucune entrée. Connectez-vous à un hôte puis revenez.",
-      "es": "Sin registros. Conéctese a un equipo y vuelva.",
-      "pt-BR": "Sem registros. Conecte-se a um host e volte.",
-      "tr": "Kayıt yok. Bir ana bilgisayara bağlanıp geri dönün.",
-      "he": "אין רשומות. התחברו למארח וחזרו."
-    },
-    "清除记录": {
-      "zh-Hans": "清除记录",
-      "en": "Clear entries",
-      "ru": "Очистить записи",
-      "zh-Hant": "清除記錄",
-      "ja": "記録を消去",
-      "ko": "기록 지우기",
-      "de": "Einträge löschen",
-      "fr": "Effacer les entrées",
-      "es": "Borrar registros",
-      "pt-BR": "Limpar registros",
-      "tr": "Kayıtları temizle",
-      "he": "נקה רשומות"
     }
   },
   "desktop": {
@@ -18071,10 +18029,7 @@
       "横向滚动",
       "主页",
       "菜单",
-      "电源",
-      "设备信任诊断",
-      "暂无记录。连接一次被控端后返回查看。",
-      "清除记录"
+      "电源"
     ],
     "harmony": [
       "OpenFEC 告知",
