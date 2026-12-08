@@ -1,7 +1,8 @@
 name: Sync upstream release
 
 # Keeps this fork level with upstream: once a day, look for a new upstream
-# release, merge upstream/dev into our branch, then build and publish Windows and
+# release, merge the branch that release was cut from into our branch, then build
+# and publish Windows and
 # iOS from that one commit into a single release, crossdesk-v<version>.
 #
 # The two platforms are independent: each decides for itself whether its asset is
@@ -51,6 +52,7 @@ jobs:
       windows_needed: ${{ steps.decide.outputs.windows_needed }}
       ios_needed: ${{ steps.decide.outputs.ios_needed }}
       branch: ${{ steps.decide.outputs.branch }}
+      source_branch: ${{ steps.source.outputs.branch }}
     steps:
       - name: Checkout our branch
         uses: actions/checkout@v5
@@ -78,6 +80,59 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "Upstream release: ${tag}"
+
+      - name: Resolve the branch the release was cut from
+        id: source
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/kunkundi/crossdesk.git
+          # Upstream moves its release branch (mcp stopped advancing on 12-03;
+          # releases now come from dev). Hard-coding one name silently merges
+          # stale source under a fresh version number, so derive it from the tag.
+          git fetch --no-tags upstream '+refs/heads/*:refs/remotes/upstream/*'
+          if ! git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" >/dev/null; then
+            git fetch --no-tags upstream "refs/tags/${TAG}:refs/tags/${TAG}"
+          fi
+          target="refs/tags/${TAG}^{commit}"
+
+          candidates=()
+          while read -r branch; do
+            if git merge-base --is-ancestor "${target}" "${branch}" 2>/dev/null; then
+              candidates+=("${branch}")
+            fi
+          done < <(git for-each-ref --format='%(refname:short)' refs/remotes/upstream)
+
+          if [[ ${#candidates[@]} -eq 0 ]]; then
+            echo "::error::no upstream branch contains ${TAG}; cannot pick a merge source"
+            exit 1
+          fi
+
+          # The default branch is the release branch and keeps moving after the
+          # tag, so prefer it when it contains the tag.
+          default="upstream/$(gh api repos/kunkundi/crossdesk --jq '.default_branch')"
+          chosen=""
+          for branch in "${candidates[@]}"; do
+            if [[ "${branch}" == "${default}" ]]; then chosen="${branch}"; break; fi
+          done
+
+          # No safe automatic choice beyond that. A release cut from some other
+          # branch leaves several candidates (feature branches, and the tags they
+          # share, contain the tag too), and picking one by commit distance has
+          # already been observed to select an unrelated branch. Merging the wrong
+          # branch is exactly the failure this workflow exists to prevent, so stop
+          # and say which branches are plausible instead of guessing.
+          if [[ -z "${chosen}" ]]; then
+            echo "::error::${TAG} is not contained in upstream's default branch ${default}; refusing to guess a merge source from: ${candidates[*]}"
+            exit 1
+          fi
+
+          chosen="${chosen#upstream/}"
+          echo "branch=${chosen}" >> "$GITHUB_OUTPUT"
+          echo "Release ${TAG} comes from ${chosen}; candidates: ${candidates[*]}"
+
 
       - name: Decide which platforms to build
         id: decide
@@ -151,10 +206,12 @@ jobs:
           submodules: false
 
       - name: Fetch upstream
+        env:
+          SOURCE_BRANCH: ${{ needs.check.outputs.source_branch }}
         run: |
           set -euo pipefail
           git remote add upstream https://github.com/kunkundi/crossdesk.git
-          git fetch --no-tags upstream dev
+          git fetch --no-tags upstream "${SOURCE_BRANCH}"
 
       - name: Merge upstream into a work branch
         id: merge
@@ -172,7 +229,7 @@ jobs:
           # A partial retry merges again, and that is a no-op when this branch
           # already contains upstream; the work branch then points at the same
           # commit the published assets were built from.
-          if git merge --no-edit upstream/dev; then
+          if git merge --no-edit "upstream/${SOURCE_BRANCH}"; then
             echo "Merged cleanly (or already up to date)"
             exit 0
           fi
@@ -182,8 +239,8 @@ jobs:
           conflicts="$(git diff --name-only --diff-filter=U)"
           unsafe=0
           for file in ${conflicts}; do
-            if git ls-tree upstream/dev -- "${file}" | grep -q "^160000"; then
-              sha="$(git ls-tree upstream/dev -- "${file}" | awk '{print $3}')"
+            if git ls-tree "upstream/${SOURCE_BRANCH}" -- "${file}" | grep -q "^160000"; then
+              sha="$(git ls-tree "upstream/${SOURCE_BRANCH}" -- "${file}" | awk '{print $3}')"
               git update-index --cacheinfo 160000,"${sha}","${file}"
               echo "Resolved submodule ${file} -> ${sha:0:8}"
             else
@@ -200,7 +257,7 @@ jobs:
               echo "Merging upstream release \`${VERSION}\` conflicts outside submodules:"
               echo
               for file in ${conflicts}; do
-                if ! git ls-tree upstream/dev -- "${file}" | grep -q "^160000"; then
+                if ! git ls-tree "upstream/${SOURCE_BRANCH}" -- "${file}" | grep -q "^160000"; then
                   echo "- \`${file}\`"
                 fi
               done
