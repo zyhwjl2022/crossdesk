@@ -97,11 +97,11 @@ struct RemoteSessionView: View {
 
     var body: some View {
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
-        // Android reserves a band for its keys, so the surface must keep the
-        // bottom safe area instead of extending under it.
-        let androidKeys = session.remotePlatform == .android
-        let videoEdges: Edge.Set = hasVerticalSystemBar ? .all
-            : (isPhone && !androidKeys ? .bottom : [])
+        // No per-platform difference: the picture reaches the same edges whatever
+        // the remote is running. An Android-only inset here was left behind when
+        // the keys stopped reserving a band, and it kept the video short of the
+        // bottom of the screen.
+        let videoEdges: Edge.Set = hasVerticalSystemBar ? .all : (isPhone ? .bottom : [])
         let mouseLayout = virtualMouseLayout
         ZStack {
             Color.black.ignoresSafeArea()
