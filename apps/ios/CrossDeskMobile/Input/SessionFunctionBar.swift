@@ -137,11 +137,6 @@ struct SessionFunctionBar: View {
         // Both layouts reach the physical edge; the Android keys float over the
         // bottom of the picture rather than owning a band below it.
         .ignoresSafeArea(edges: .bottom)
-        // The bar is hosted inside a full-screen frame. Without this it would
-        // intercept every touch over the picture — which is exactly what happened
-        // once the row stopped carrying captions. Hit testing is limited to the
-        // bar's own rectangle so taps elsewhere reach the remote.
-        .contentShape(Rectangle())
         .environment(\.layoutDirection, .leftToRight)
     }
 
