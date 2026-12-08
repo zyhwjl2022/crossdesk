@@ -238,6 +238,8 @@ struct HostPeer::Impl {
   }
 
   void SendTrustChallenge() {
+    __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
+                        "trust challenge to %s", remote_id.c_str());
     std::string nonce;
     {
       std::lock_guard<std::mutex> lock(trust_mutex);
@@ -346,6 +348,7 @@ struct HostPeer::Impl {
       const auto now = std::chrono::steady_clock::now();
       if (state.invalid && state.gated) {
         action = Pending{{}, true, state.reason, false, false};
+        state.gated = false;
       } else if (state.verified && !state.gated) {
         action = Pending{{}, false, {}, true, true};
       } else if (!state.invalid && now >= state.deadline && state.gated) {
@@ -357,9 +360,8 @@ struct HostPeer::Impl {
     }
     if (!action) return;
     if (action->reject) {
-      trust_mutex.lock();
-      if (trust_state) trust_state->gated = false;
-      trust_mutex.unlock();
+      // Report only. Tearing the session down on an unproven controller used to
+      // disconnect the user's own paired controller.
       platform->OnControllerRejected(remote_id, action->reason);
     } else if (action->ready) {
       Explain(true);
@@ -515,6 +517,9 @@ struct HostPeer::Impl {
     const std::string remote = id && size ? std::string(id, size) : std::string();
     switch (status) {
       case MiniRtcConnectionConnected:
+        // A new connection starts with a fresh proof window; never inherit the
+        // verdict of the previous controller.
+        ForgetTrust();
         remote_id = remote;
         connected = true;
         __android_log_print(ANDROID_LOG_INFO, "CrossDeskHostInfo",
@@ -522,6 +527,10 @@ struct HostPeer::Impl {
         host_info_retry_until =
             std::chrono::steady_clock::now() + std::chrono::seconds(5);
         BeginTrust();
+        {
+          std::lock_guard<std::mutex> lock(trust_mutex);
+          if (trust_state) trust_state->gated = false;
+        }
         if (!trust_required.load()) {
           if (peer && !remote.empty()) {
             MiniRtcUpdateVideoSettings(
