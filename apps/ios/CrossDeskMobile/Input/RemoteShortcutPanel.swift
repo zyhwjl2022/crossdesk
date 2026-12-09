@@ -4,6 +4,7 @@ struct RemoteShortcutPanel: View {
     @ObservedObject var store: RemoteShortcutStore
     @ObservedObject var session: RemoteSessionModel
     let systemKeyboard: () -> Void
+    let computerKeyboard: () -> Void
     let dismiss: () -> Void
     let manage: () -> Void
     @State private var category = "common"
@@ -17,12 +18,22 @@ struct RemoteShortcutPanel: View {
         VStack(spacing: 0) {
             RemoteKeyboardToolbar(
                 switchKeyboard: systemKeyboard,
-                more: systemKeyboard,
-                moreAccessibilityLabel: NSLocalizedString("系统键盘", comment: ""),
+                more: computerKeyboard,
+                moreAccessibilityLabel: NSLocalizedString("电脑键盘", comment: ""),
                 dismiss: dismiss
             ) {
-                Text(NSLocalizedString("快捷键", comment: ""))
-                    .font(.subheadline).foregroundStyle(.secondary)
+                // The shortcut page belongs to the shortcut tab, so it stays
+                // selected while the two siblings remain one tap away.
+                RemoteKeyboardModeTabs(
+                    mode: .shortcuts,
+                    select: { target in
+                        switch target {
+                        case .system: systemKeyboard()
+                        case .computer: computerKeyboard()
+                        case .shortcuts: break
+                        }
+                    },
+                    dismiss: dismiss)
             }
             VStack(spacing: 4) {
                 Picker(NSLocalizedString("快捷键", comment: ""), selection: $category) {

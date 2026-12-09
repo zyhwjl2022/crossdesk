@@ -362,6 +362,65 @@ private final class RemoteKeyboardHostView: UIView {
 
 /// Both replacement panels use the same edge controls and layout. Only the
 /// center content changes, so switching panels cannot move the return label.
+struct RemoteKeyboardModeTabs: View {
+    typealias Mode = RemoteKeyboardMode
+
+    /// Shared with the UIKit bar: same height, same font, same underline gap, so
+    /// the two implementations cannot drift apart again.
+    static let barHeight: CGFloat = 44
+    static let titleFontSize: CGFloat = 15
+    static let underlineHeight: CGFloat = 2
+    static let underlineGap: CGFloat = 4
+
+    let mode: Mode
+    let select: (Mode) -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            tab(.system, NSLocalizedString("输入法", comment: ""))
+            tab(.shortcuts, NSLocalizedString("快捷键", comment: ""))
+            tab(.computer, NSLocalizedString("电脑键盘", comment: ""))
+            Button(action: dismiss) {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.system(size: 17))
+                    .frame(width: 44, height: Self.barHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(NSLocalizedString("收起键盘", comment: ""))
+        }
+        .frame(height: Self.barHeight)
+        .padding(.horizontal, 4)
+        .buttonStyle(.plain)
+    }
+
+    private func tab(_ item: Mode, _ title: String) -> some View {
+        Button { select(item) } label: {
+            VStack(spacing: Self.underlineGap) {
+                Text(title)
+                    .font(.system(size: Self.titleFontSize,
+                                  weight: mode == item ? .semibold : .regular))
+                    .foregroundStyle(mode == item ? Color(uiColor: .systemBlue) : Color.secondary)
+                    // A fixed line box keeps the gap to the underline identical
+                    // whether the weight is regular or semibold.
+                    .frame(height: 20)
+                Rectangle()
+                    .fill(mode == item ? Color(uiColor: .systemBlue) : .clear)
+                    .frame(height: Self.underlineHeight)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(mode == item ? .isSelected : [])
+    }
+}
+
+
+/// Use the same UIKit symbol layout in both the native and SwiftUI toolbars.
+/// Matching font sizes alone still gives their symbols different baselines.
+
 struct RemoteKeyboardToolbar<Center: View>: View {
     let switchKeyboard: () -> Void
     let more: () -> Void

@@ -28,7 +28,7 @@ private enum RemoteKeyboardMetrics {
     static let panelPadding: CGFloat = 6
 }
 
-private enum RemoteKeyboardMode: String {
+enum RemoteKeyboardMode: String {
     case system
     case computer
     case shortcuts
@@ -762,6 +762,7 @@ struct RemoteSessionView: View {
             if keyboardMode == .shortcuts || (waitingForSystemKeyboard && previousKeyboardMode == .shortcuts) {
                 RemoteShortcutPanel(store: shortcutStore, session: session,
                     systemKeyboard: returnToSystemKeyboard,
+                    computerKeyboard: { previousKeyboardMode = .computer; keyboardMode = .computer },
                     dismiss: { keyboardInputVisible = false },
                     manage: {
                         mouseInput.releaseAll()
@@ -1188,7 +1189,24 @@ private struct RemoteComputerKeyboard: View {
                 if verticalSizeClass == .compact {
                     pageTabs
                 } else {
-                    Spacer(minLength: 0)
+                    // All three keyboards stay one tap away instead of hiding two
+                    // of them behind the ellipsis.
+                    RemoteKeyboardModeTabs(
+                        mode: .computer,
+                        select: { target in
+                            feedback.keyPressed()
+                            releaseModifiers()
+                            switch target {
+                            case .system: switchKeyboard()
+                            case .shortcuts: showShortcuts()
+                            case .computer: break
+                            }
+                        },
+                        dismiss: {
+                            feedback.keyPressed()
+                            releaseModifiers()
+                            dismiss()
+                        })
                 }
             }
 
