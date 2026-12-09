@@ -106,7 +106,6 @@ struct ContentView: View {
             get: { session.connectionFailureMessage != nil },
             set: { if !$0 { session.dismissConnectionFailure() } }
         )) {
-            Button(NSLocalizedString("复制最近故障信息", comment: "")) { session.copyDiagnostics(lastFailure: true) }
             if let change = session.hostKeyChange {
                 Button(NSLocalizedString("连接新设备", comment: "")) {
                     session.requestedPasswordPrompt = .init(target: change.target, expectedKey: change.observed)
@@ -376,7 +375,7 @@ private struct ConnectionHomeView: View {
         .onValueChange(of: session.requestedPasswordPrompt) { prompt in
             guard let prompt else { return }
             session.requestedPasswordPrompt = nil
-            connectOrPromptForPassword(for: prompt.target, replacement: prompt.expectedKey)
+            presentPasswordPrompt(for: prompt.target, replacement: prompt.expectedKey)
         }
         .sheet(item: $groupDevice) { device in
             RecentGroupEditor(device: device, groups: recentGroups) { groups in
@@ -523,7 +522,7 @@ private struct ConnectionHomeView: View {
                             radius: 8, y: 2)
 
                 Button {
-                    connectOrPromptForPassword(for: trimmedRemoteID)
+                    presentPasswordPrompt(for: trimmedRemoteID)
                 } label: {
                     Text(NSLocalizedString("连接", comment: ""))
                         .font(.system(size: 16, weight: .bold))
@@ -648,7 +647,9 @@ private struct ConnectionHomeView: View {
                                 connection: connection,
                                 thumbnail: session.thumbnailImage(for: connection),
                                 online: session.isRecentConnectionOnline(connection),
-                                connect: { connectOrPromptForPassword(for: connection.remoteID) },
+                                connect: {
+                                    connectRecent(connection)
+                                },
                                 rename: { session.editRecentConnection(connection.id, alias: $0) },
                                 editGroups: { groupDevice = connection },
                                 delete: {
@@ -742,7 +743,7 @@ private struct ConnectionHomeView: View {
         }
     }
 
-    private func connectOrPromptForPassword(for identifier: String, replacement: String? = nil) {
+    private func presentPasswordPrompt(for identifier: String, replacement: String? = nil) {
         guard !passwordPromptVisible, session.canStartConnection else { return }
         guard session.hasNetworkConsent else {
             remoteIDFocused = false
@@ -756,14 +757,15 @@ private struct ConnectionHomeView: View {
         }
         remoteIDFocused = false
         guard let target = session.connectionTarget(trimmed) else { return }
-        session.remoteID = target
-        if replacement == nil, let saved = session.savedCredential(for: target) {
+        if replacement == nil, CrossDeskRTCBridge.isDomainEndpoint(target),
+           let saved = session.savedCredential(for: target) {
+            session.remoteID = target
             session.connect(password: saved, rememberPassword: true, saved: true)
             return
         }
         replacementKey = replacement
         promptRemoteID = target
-        promptPassword = ""
+        promptPassword = CrossDeskRTCBridge.isDomainEndpoint(target) ? "" : session.savedPassword(for: target)
         promptRememberPassword = session.remembersPassword(for: target)
         passwordPromptVisible = true
     }
@@ -776,6 +778,19 @@ private struct ConnectionHomeView: View {
                 String(digits[start..<min(start + 3, digits.count)])
             }
             .joined(separator: " ")
+    }
+
+    private func connectRecent(_ connection: RecentConnection) {
+        guard !passwordPromptVisible, session.canStartConnection else { return }
+        session.remoteID = connection.remoteID
+        remoteIDFocused = false
+
+        if connection.remembersPassword,
+           let savedPassword = session.savedCredential(for: connection.remoteID) {
+            session.connect(password: savedPassword, rememberPassword: true, saved: true)
+        } else {
+            presentPasswordPrompt(for: connection.remoteID)
+        }
     }
 }
 
@@ -1149,13 +1164,10 @@ struct VideoSettingSegments: UIViewRepresentable {
 private struct ServerSettingsView: View {
     @EnvironmentObject private var appUpdates: AppUpdateChecker
     @ObservedObject var session: RemoteSessionModel
-    @ObservedObject private var pictureInPicture: RemotePictureInPicture
     @State private var profileDeviceID = ""
     @State private var serverConfigurationExpanded = false
     @State private var usesCustomServer: Bool
     @State private var customServerHost: String
-    @State private var proxyRemoteSession: Bool
-    @State private var proxyAddress: String
     @State private var customServerPort: String
     @State private var serverConfigurationError: String?
     @FocusState private var focusedServerField: ServerField?
@@ -1181,14 +1193,11 @@ private struct ServerSettingsView: View {
     }
 
     private enum ServerField: Hashable {
-        case host, port, proxy
+        case host, port
     }
 
     init(session: RemoteSessionModel) {
         self.session = session
-        self.pictureInPicture = session.pictureInPicture
-        _proxyRemoteSession = State(initialValue: session.proxyRemoteSession)
-        _proxyAddress = State(initialValue: session.signalingProxy)
         let server = session.customServer
         _usesCustomServer = State(initialValue: server != nil)
         _customServerHost = State(initialValue: server?.host ?? "")
@@ -1222,10 +1231,9 @@ private struct ServerSettingsView: View {
                 }
                 .pickerStyle(.segmented)
             }
-            Toggle(NSLocalizedString("虚拟鼠标按键跟随指针", comment: ""), isOn: profile.mouseBarFollowsPointer)
         }
         let panTitle = NSLocalizedString("光标贴边时画面行为", comment: "")
-        let panHelp = NSLocalizedString("双指滚动远程页面。放大后可用三指拖动画面。", comment: "")
+        let panHelp = NSLocalizedString("两种模式都可以用双指拖动画面。", comment: "")
         Section {
             Picker(panTitle, selection: profile.fixedPicture) {
                 Text(NSLocalizedString("自动平移", comment: "")).tag(false)
@@ -1266,15 +1274,12 @@ private struct ServerSettingsView: View {
                 .pickerStyle(.segmented)
             }
         }
-        Section(NSLocalizedString("屏幕方向", comment: "")) {
-            settingsToggle(NSLocalizedString("自动旋转屏幕", comment: ""), isOn: profile.autoRotate,
-                           help: NSLocalizedString("手机全屏会话中，开启后跟随手机方向，关闭后保持横屏。", comment: ""))
-        }
     }
 
     @ViewBuilder private var applicationSettings: some View {
-        Section {
-            Toggle(NSLocalizedString("切换应用时进入画中画", comment: ""), isOn: $pictureInPicture.automaticStartEnabled)
+        Section(NSLocalizedString("屏幕方向", comment: "")) {
+            settingsToggle(NSLocalizedString("连接建立后锁定横屏", comment: ""), isOn: $session.autoLandscape,
+                           help: NSLocalizedString("默认关闭。开启后，iPhone 连接时进入并保持横屏；关闭时跟随设备方向。iPad 不受影响。", comment: ""))
         }
         Section(NSLocalizedString("外观", comment: "")) {
             Picker(NSLocalizedString("外观", comment: ""), selection: $session.appearance) {
@@ -1311,18 +1316,6 @@ private struct ServerSettingsView: View {
                             .focused($focusedServerField, equals: .port)
                             .accessibilityLabel(NSLocalizedString("服务器端口", comment: ""))
                     }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle(NSLocalizedString("远控数据也使用代理", comment: ""), isOn: $proxyRemoteSession)
-                    Text(NSLocalizedString("网络代理", comment: ""))
-                    TextField(NSLocalizedString("proxy:8080（留空直连）", comment: ""), text: $proxyAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .focused($focusedServerField, equals: .proxy)
-                        .submitLabel(.done)
-                        .onSubmit { focusedServerField = nil }
-                        .accessibilityLabel(NSLocalizedString("HTTP 代理", comment: ""))
                 }
             } label: {
                 HStack {
@@ -1449,19 +1442,11 @@ private struct ServerSettingsView: View {
         focusedServerField = nil
         customServerHost = ""
         customServerPort = ""
-        validateAndApplyServerConfiguration()
+        session.setCustomServer(nil)
     }
 
     private func validateAndApplyServerConfiguration() {
-        guard let proxy = CrossDeskRTCBridge.normalizedProxy(proxyAddress, full: proxyRemoteSession) else {
-            serverConfigurationError = NSLocalizedString("请检查代理地址和账号设置。", comment: "")
-            return
-        }
-        guard usesCustomServer else {
-            serverConfigurationError = nil
-            session.setNetworkSettings(server: nil, proxy: proxy, full: proxyRemoteSession)
-            return
-        }
+        guard usesCustomServer else { return }
         let host = customServerHost.trimmingCharacters(in: .whitespacesAndNewlines)
         let port = customServerPort.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty else {
@@ -1475,6 +1460,6 @@ private struct ServerSettingsView: View {
         serverConfigurationError = nil
         customServerHost = host
         customServerPort = String(portNumber)
-        session.setNetworkSettings(server: SignalServerConfiguration(host: host, signalPort: portNumber), proxy: proxy, full: proxyRemoteSession)
+        session.setCustomServer(SignalServerConfiguration(host: host, signalPort: portNumber))
     }
 }
