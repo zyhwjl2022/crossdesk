@@ -4,56 +4,32 @@ struct RemoteShortcutPanel: View {
     @ObservedObject var store: RemoteShortcutStore
     @ObservedObject var session: RemoteSessionModel
     let systemKeyboard: () -> Void
-    let computerKeyboard: () -> Void
     let dismiss: () -> Void
     let manage: () -> Void
     @State private var category = "common"
     @State private var page = 0
-    // Android has neither the desktop preset group nor a system set, so showing
-    // those tabs would only offer empty pages.
-    private var groups: [String] {
-        platform == "android" ? ["keys", "mine"] : ["common", "keys", "system", "mine"]
-    }
-    private var labels: [String] {
-        platform == "android" ? ["按键", "我的"] : ["常用", "按键", "系统", "我的"]
-    }
+    private let groups = ["common", "keys", "system", "mine"]
+    private let labels = ["常用", "按键", "系统", "我的"]
     private var platform: String { session.remotePlatform.rawValue }
     private var items: [RemoteShortcut] { store.items(platform: platform).filter { $0.group == category } }
 
     var body: some View {
         VStack(spacing: 0) {
-            RemoteKeyboardModeTabs(mode: .shortcuts, select: { target in
-                // Each tab has to go where it says; sending every tap to the
-                // system keyboard made 电脑键盘 bounce back to 输入法.
-                switch target {
-                case .system: systemKeyboard()
-                case .computer: computerKeyboard()
-                case .shortcuts: break
-                }
-            }, dismiss: dismiss)
+            RemoteKeyboardToolbar(
+                switchKeyboard: systemKeyboard,
+                more: systemKeyboard,
+                moreAccessibilityLabel: NSLocalizedString("系统键盘", comment: ""),
+                dismiss: dismiss
+            ) {
+                Text(NSLocalizedString("快捷键", comment: ""))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
             VStack(spacing: 4) {
-                // Plain buttons rather than a segmented Picker: taps on the
-                // picker were sometimes swallowed. Changing the group also resets
-                // the page, or the new group could open past its last page and
-                // look like the tap did nothing.
-                HStack(spacing: 0) {
+                Picker(NSLocalizedString("快捷键", comment: ""), selection: $category) {
                     ForEach(Array(groups.enumerated()), id: \.element) { index, group in
-                        Button {
-                            guard category != group else { return }
-                            category = group
-                            page = 0
-                        } label: {
-                            Text(NSLocalizedString(labels[index], comment: ""))
-                                .font(.system(size: 14, weight: category == group ? .semibold : .regular))
-                                .foregroundStyle(category == group ? Color(uiColor: .systemBlue) : Color.secondary)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 34)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(category == group ? .isSelected : [])
+                        Text(NSLocalizedString(labels[index], comment: "")).tag(group)
                     }
-                }
+                }.pickerStyle(.segmented)
                 if category == "system" && platform == "linux" {
                     Picker(NSLocalizedString("选择桌面方案", comment: ""), selection: Binding(get: { store.desktop }, set: { store.desktop = $0 })) {
                         Text(NSLocalizedString("选择桌面方案", comment: "")).tag("")
