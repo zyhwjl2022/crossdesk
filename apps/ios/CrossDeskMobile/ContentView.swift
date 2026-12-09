@@ -754,6 +754,9 @@ private struct RecentConnectionCard: View {
         case .ios:
             return [Color(red: 0.08, green: 0.43, blue: 0.40),
                     Color(red: 0.12, green: 0.51, blue: 0.47)]
+        case .android:
+            return [Color(red: 0.20, green: 0.55, blue: 0.25),
+                    Color(red: 0.28, green: 0.65, blue: 0.33)]
         case .unknown:
             return [Color(red: 0.35, green: 0.40, blue: 0.46),
                     Color(red: 0.45, green: 0.49, blue: 0.55)]

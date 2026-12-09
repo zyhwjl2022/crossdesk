@@ -568,6 +568,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     var nativeTouchEnabled: Bool { !viewOnly && supportsNativeTouch && preferences.nativeTouch }
     @Published private(set) var supportsNativePen = false
     @Published private(set) var supportsNativeTouch = false
+    /// An Android host has no desktop pointer, so touch is the only input it can
+    /// take. That also makes the on-screen keys a touch overlay, not a pointer.
+    var usesTouchOnly: Bool { remotePlatform == .android }
     @Published private(set) var supportsRelativeMouse = false
     @Published private(set) var supportsTextInput = false
     @Published private(set) var controlStatus = ""
@@ -1182,6 +1185,20 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         resumeWatchdog = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: work)
+    }
+
+    enum AndroidGlobalAction: UInt {
+        case back = 0xA6   // VK_BROWSER_BACK
+        case home = 0xAC   // VK_BROWSER_HOME
+        case menu = 0x5D   // VK_APPS
+        case power = 0x5F  // VK_SLEEP
+    }
+
+    func sendAndroidGlobalAction(_ action: AndroidGlobalAction) {
+        guard hasNetworkConsent, isConnected, remotePlatform == .android,
+              !privacyScreen.unlockNotice else { return }
+        keyboardInputStatus = ""
+        sendKeyChord(action.rawValue, modifiers: [])
     }
 
     private func checkRemoteVersionIfNeeded() {

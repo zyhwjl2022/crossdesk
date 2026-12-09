@@ -1007,7 +1007,12 @@ final class RemoteTouchSurface: UIView, UIGestureRecognizerDelegate {
               let point = pointerPoint(for: recognizer.location(in: self)) else { return }
         let translation = recognizer.translation(in: self)
         let deltaX = Int(-translation.x / 12)
-        let deltaY = Int(-translation.y / 12)
+        // Only Y is inverted. Upstream negated both axes, which made this
+        // on-screen gesture scroll opposite to the paired-trackpad path
+        // (handlePhysicalWheel) for the same finger movement; that path uses
+        // `ticks(translation.y)`, un-negated. X already agreed with it, so the
+        // Y axis matches the trackpad and X keeps upstream's sign.
+        let deltaY = Int(translation.y / 12)
         if deltaX != 0 || deltaY != 0 {
             if abs(deltaY) >= abs(deltaX) {
                 onScroll?(point.0, point.1, 0, deltaY.signum())
