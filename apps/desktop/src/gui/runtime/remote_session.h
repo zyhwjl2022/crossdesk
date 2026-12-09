@@ -26,6 +26,7 @@
 #include <preview_subscription.h>
 #include <stream_names.h>
 #include "display_info.h"
+#include "keyboard_layout_mode.h"
 #include "features/gallery/preview_resolution.h"
 #include "features/input/macos_modifier_swap.h"
 #include "features/input/scroll_accumulator.h"
@@ -240,7 +241,7 @@ struct RemoteSession {
   bool wayland_share_ended_ = false;
   std::atomic<bool> relative_mouse_supported_{false};
   std::atomic<bool> precise_wheel_supported_{false};
-  std::atomic<bool> layout_text_supported_{false};
+  std::atomic<KeyboardLayoutMode> keyboard_layout_mode_{KeyboardLayoutMode::Physical};
   std::string remote_app_version_;
   HostPlatform remote_platform_ = HostPlatform::Unknown;
   // Retain history metadata after disconnect resets the live capabilities.
@@ -250,11 +251,16 @@ struct RemoteSession {
   std::mutex video_settings_mutex_;
   ConfirmedVideoFrameRate confirmed_frame_rate_;
   // Requested and confirmed settings for this remote session only.
-  VideoSettings video_settings_{2, 60, 1};
+  static constexpr VideoSettings kDefaultVideoSettings{2, 60, 1};
+  VideoSettings video_settings_ = kDefaultVideoSettings;
+  // The initial capability negotiation is automatic. Only later requests
+  // come from the user's video settings menu.
+  uint32_t initial_video_settings_request_ = 0;
   bool video_settings_supported_ = false;
-  VideoSettings applied_video_settings_{2, 60, 1, 0, false};
+  VideoSettings applied_video_settings_ = kDefaultVideoSettings;
   bool video_settings_pending_ = false;
   bool video_settings_failed_ = false;
+  bool video_settings_save_failed_ = false;
   uint64_t video_settings_request_tick_ = 0;
   std::mutex privacy_status_mutex_;
   PrivacyStatus privacy_status_{};

@@ -1807,9 +1807,9 @@ bool GuiApplication::InitializeSettings() {
   settings_.SelectHistoryServer();
   settings_.ApplyPreviewPreference();
   ReloadRecentConnections();
-  if (!remote_resolutions_.Load(
-          std::filesystem::path(cache_path_) / "remote_display_resolutions.json"))
-    LOG_WARN("Could not load remembered remote display resolutions");
+  if (!remote_display_settings_.Load(
+          path_manager_->GetCachePath() / "remote_display_resolutions.json"))
+    LOG_WARN("Could not load remembered remote display settings");
   localization_language_index_ =
       localization::detail::ClampLanguageIndex(language_button_value_);
   localization_language_ =
@@ -1849,6 +1849,13 @@ bool GuiApplication::InitializeSDL() {
     LOG_ERROR("SDL initialization failed: {}", SDL_GetError());
     return false;
   }
+#ifdef _WIN32
+  // Slint owns the visible windows. SDL needs a window of its own to take
+  // ownership of the Win32 clipboard. SDL_Quit destroys it with the video driver.
+  if (!SDL_CreateWindow("CrossDesk Clipboard", 1, 1, SDL_WINDOW_HIDDEN)) {
+    LOG_WARN("Failed to create clipboard owner window: {}", SDL_GetError());
+  }
+#endif
 #if (defined(__linux__) && !defined(__OHOS__)) && !defined(__APPLE__)
   const char* active_video_driver = SDL_GetCurrentVideoDriver();
   // X11 permits the manual move/position operations used by the frameless
@@ -3407,7 +3414,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
                    display.current == selection.resolution;
           });
       if (!state.pending && current != state.displays.end()) {
-        if (!remote_resolutions_.Remember(props->device_preference_key_,
+        if (!remote_display_settings_.RememberResolution(props->device_preference_key_,
                 current->CurrentPreference()))
           LOG_WARN("Could not save remote display resolution");
         return;
@@ -3463,7 +3470,8 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
         {
           std::lock_guard lock(session->video_frame_mutex_);
           point = MapVideoPoint(local->x, y, stream->get_video_area_width(),
-              stream->get_video_area_height(), session->video_width_, session->video_height_);
+              stream->get_video_area_height(), session->video_width_, session->video_height_,
+              stream->window().scale_factor());
         }
         if (!point) return;
         const auto message = UiText(localization::Literal(
@@ -3962,7 +3970,8 @@ void GuiApplication::Tick() {
     }
   }
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
-  devices_.SetLayoutTextEnabled(start_keyboard_capturer_ && UseLocalKeyboardLayout());
+  devices_.SetKeyboardLayoutMode(start_keyboard_capturer_ ? CurrentKeyboardLayoutMode()
+                                                         : KeyboardLayoutMode::Physical);
 #endif
   devices_.UpdateInteractions(WindowFullscreenKeyDown());
   if (devices_.TakeLocalMuteFailure())
@@ -5531,7 +5540,7 @@ void GuiApplication::SyncSessionUnlock(StreamView& view) {
       }
       state.to_save.reset();
       if (!accepted) state.notice = linux_host ? "Linux 拒绝了密码，请在远端登录界面重试。"
-                                             : "Windows 拒绝了密码，请在远端登录界面重试。";
+                                             : "Windows 拒绝了账号密码。请关闭此提示，在远端登录界面重试或选择 PIN。";
       state.step = Step::done;
     }
     if (view.unlock_saved.valid() && view.unlock_saved.wait_for(0ms) == std::future_status::ready &&
@@ -5549,6 +5558,8 @@ void GuiApplication::SyncSessionUnlock(StreamView& view) {
   if (prompt || !notice.empty()) {
     window->set_session_unlock_confirm_label(UiText(localization::Literal(linux_host ? "确认使用已填写的密码解锁此 Linux 账号" : "确认使用已填写的密码解锁此 Windows 账号", localization_language_index_)));
     window->set_session_unlock_password_label(UiText(localization::Literal(linux_host ? "Linux 账号密码" : "Windows 账号密码", localization_language_index_)));
+    window->set_session_unlock_pin_label(linux_host ? slint::SharedString{} :
+        UiText(localization::Literal("在 Windows 登录界面使用 PIN", localization_language_index_)));
     window->set_session_unlock_title(UiText(localization::Literal(linux_host ? "远端 Linux 已锁屏" : "远端 Windows 已锁屏", localization_language_index_)));
     window->set_session_unlock_remember_label(UiText(localization::Literal("下次直接登录", localization_language_index_)));
     window->set_session_unlock_submit_label(UiText(localization::Literal("解锁", localization_language_index_)));
@@ -6081,9 +6092,9 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     stream->set_video_settings_feedback(UiText(
         props->video_settings_failed_
             ? localization::video_settings_failed[localization_language_index_]
-            : waiting_for_reply
-                ? localization::video_settings_pending[localization_language_index_]
-                : ""));
+            : waiting_for_reply ? localization::video_settings_pending[localization_language_index_]
+            : props->video_settings_save_failed_
+                ? localization::Literal("保存失败，请重试", localization_language_index_) : ""));
     view.confirmed_frame_rate = props->confirmed_frame_rate_.Get();
     stream->set_video_quality_index(props->video_settings_.quality);
     stream->set_high_frame_rate_supported(props->high_frame_rate_supported_);
@@ -7943,7 +7954,8 @@ std::optional<VideoPoint> GuiApplication::MapRemotePointer(
   if (ui_->input_display >= 0) {
     const auto& window = view->display_windows.at(ui_->input_display).window;
     return MapVideoPoint(x, y, window->get_video_area_width(), window->get_video_area_height(),
-                         window->get_source_width(), window->get_source_height());
+                         window->get_source_width(), window->get_source_height(),
+                         window->window().scale_factor());
   }
   const auto width = gallery ? ui_->wall->get_gallery_video_width()
                              : view->window->get_video_area_width();
@@ -7957,9 +7969,11 @@ std::optional<VideoPoint> GuiApplication::MapRemotePointer(
     bounds = view->VideoFrame();
   }
   if (!bounds) return std::nullopt;
-  if (!apply_sensitivity) return bounds->Normalize({x, y});
+  const float scale = gallery ? ui_->wall->window().scale_factor()
+                              : view->window->window().scale_factor();
+  if (!apply_sensitivity) return bounds->Normalize({x, y}, scale);
   if (!gallery && view->sensitivity_capture == StreamView::SensitivityCapture::Active)
-    return bounds->Normalize(view->sensitivity_motion.Position());
+    return bounds->Normalize(view->sensitivity_motion.Position(), scale);
 
   const auto& cursor = gallery ? ui_->wall->global<ui::RemoteCursor>()
                                : view->window->global<ui::RemoteCursor>();
@@ -7982,7 +7996,7 @@ std::optional<VideoPoint> GuiApplication::MapRemotePointer(
     cursor.set_adjusted_y(y);
     cursor.set_adjusted_x(x);
   }
-  const auto point = bounds->Normalize({x, y});
+  const auto point = bounds->Normalize({x, y}, scale);
   cursor.set_outside_video(!point);
   // The stream takes over local hover after this callback. Do not send the
   // covered move, press or scroll to the peer.
@@ -8128,26 +8142,29 @@ void GuiApplication::SendScrollInput(float delta_x, float delta_y, float x,
 }
 
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
-bool GuiApplication::UseLocalKeyboardLayout() {
-  if (controlled_remote_id_.empty()) return false;
+KeyboardLayoutMode GuiApplication::CurrentKeyboardLayoutMode() {
+  if (controlled_remote_id_.empty()) return KeyboardLayoutMode::Physical;
   if (auto* view = FindStreamView(controlled_remote_id_);
       ui_->input_display < 0 && ui_->gallery_control_id.empty() && view && view->window->get_game_mode_enabled())
-    return false;
+    return KeyboardLayoutMode::Physical;
   if (gallery_group_control_id_ != controlled_remote_id_) {
     const auto props = FindRemoteSession(controlled_remote_id_);
-    return props && props->layout_text_supported_;
+    return props ? props->keyboard_layout_mode_.load() : KeyboardLayoutMode::Physical;
   }
   // A group shares one physical key state. Use text only when every
   // recipient can consume the same sequence of commits and shortcuts.
   std::shared_lock lock(remote_sessions_mutex_);
+  auto mode = KeyboardLayoutMode::Text;
   bool has_recipient = false;
   for (const auto& [id, props] : remote_sessions_) {
     if (!props || !props->peer_ || props->closing_ || props->view_only_ ||
         props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected) continue;
-    if (!props->layout_text_supported_) return false;
+    const auto peer_mode = props->keyboard_layout_mode_.load();
+    if (peer_mode == KeyboardLayoutMode::Physical) return peer_mode;
+    if (peer_mode == KeyboardLayoutMode::WindowsIme) mode = peer_mode;
     has_recipient = true;
   }
-  return has_recipient;
+  return has_recipient ? mode : KeyboardLayoutMode::Physical;
 }
 #endif
 
@@ -8173,9 +8190,10 @@ void GuiApplication::SendKeyInput(const std::string& text, bool pressed,
   const int virtual_key = SlintKeyToWindowsVk(text);
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   const auto character = DecodeFirstUtf8CodePoint(text);
+  const auto layout_mode = CurrentKeyboardLayoutMode();
   if (character > 0x20 && !(character >= 0x7f && character <= 0x9f) &&
       !(character >= 0xF700 && character <= 0xF8FF) &&
-      UseLocalKeyboardLayout() && (
+      layout_mode != KeyboardLayoutMode::Physical && (
 #if defined(__linux__) && !defined(__OHOS__)
           keyboard_.UsesWaylandWindow() ||
 #endif
@@ -8195,8 +8213,10 @@ void GuiApplication::SendKeyInput(const std::string& text, bool pressed,
     text_chord = !control;
 #endif
     if (!meta && text_chord) {
+      const bool prefer_key = layout_mode == KeyboardLayoutMode::WindowsIme &&
+          text.size() == 1 && WindowsImeTypingKey(character, shift);
       keyboard_.SyncPointerShift(shift);
-      keyboard_.SendWindowKey(virtual_key, pressed, shift, false, text);
+      keyboard_.SendWindowKey(virtual_key, pressed, shift, false, text, prefer_key);
       return;
     }
   }
