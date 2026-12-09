@@ -1,4 +1,4 @@
-package cn.crossdesk.mobile;
+package cn.zyhwjl.crossdeskhost;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;

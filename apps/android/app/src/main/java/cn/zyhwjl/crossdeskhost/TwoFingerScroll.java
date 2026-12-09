@@ -1,4 +1,4 @@
-package cn.crossdesk.mobile;
+package cn.zyhwjl.crossdeskhost;
 
 /**
  * 双指平移转鼠标滚轮的状态机。

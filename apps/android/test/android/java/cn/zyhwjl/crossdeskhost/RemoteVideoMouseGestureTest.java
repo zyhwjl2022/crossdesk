@@ -1,4 +1,4 @@
-package cn.crossdesk.mobile;
+package cn.zyhwjl.crossdeskhost;
 
 import android.app.Dialog;
 import android.os.SystemClock;

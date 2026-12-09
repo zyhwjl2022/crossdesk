@@ -1,4 +1,4 @@
-package cn.crossdesk.mobile;
+package cn.zyhwjl.crossdeskhost;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.junit.Test;

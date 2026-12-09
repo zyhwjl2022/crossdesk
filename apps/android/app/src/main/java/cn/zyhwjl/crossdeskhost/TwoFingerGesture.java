@@ -1,4 +1,4 @@
-package cn.crossdesk.mobile;
+package cn.zyhwjl.crossdeskhost;
 
 /** 双指区分滚轮与捏合，三指及以上留给本地画面平移。 */
 final class TwoFingerGesture {

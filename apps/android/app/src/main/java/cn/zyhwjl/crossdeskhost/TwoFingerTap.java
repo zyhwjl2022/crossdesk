@@ -1,4 +1,4 @@
-package cn.crossdesk.mobile;
+package cn.zyhwjl.crossdeskhost;
 
 /** 独立跟踪轻点资格，取消后必须等下一段触摸才能重新识别。 */
 final class TwoFingerTap {
