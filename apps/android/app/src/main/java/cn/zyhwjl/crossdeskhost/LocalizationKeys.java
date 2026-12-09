@@ -447,6 +447,33 @@ final class LocalizationKeys {
         IDS.put("会话设置", R.string.text_67fd1a79584af52f);
         IDS.put("全局默认设置", R.string.text_d0b0efe140f0cc9b);
         IDS.put("使用设备专属设置", R.string.text_4feba0a7897ea788);
+        IDS.put("切换应用时进入画中画", R.string.text_001b6984b9c4a055);
+        IDS.put("放大后可用三指拖动画面。", R.string.text_318d2d2f701557c7);
+        IDS.put("虚拟鼠标按键跟随指针", R.string.text_98bb56f75aa477fa);
+        IDS.put("远程桌面：轻触点击，拖动移动，长按或双指轻点右键，双指捏合缩放，双指滑动滚动，放大后三指拖动画面", R.string.text_f6911c8b654def21);
+        IDS.put("自动旋转屏幕", R.string.text_39c8af4ccad1b4c1);
+        IDS.put("手机全屏会话中，开启后跟随手机方向，关闭后保持横屏。", R.string.text_373755be8efae9c8);
+        IDS.put("编辑游戏按键", R.string.text_c8f69c743398c634);
+        IDS.put("仅观看", R.string.text_66fa8c7999229c6f);
+        IDS.put("HTTP 代理", R.string.text_fe51a8c86091b1e6);
+        IDS.put("留空时直接连接。", R.string.text_77ce4903b926b0cc);
+        IDS.put("代理地址无效。请输入网络管理员提供的 HTTP 代理，例如 proxy.example:8080。", R.string.text_d6c060d1b567d3bd);
+        IDS.put("服务器升级中", R.string.text_9f0b7c7fbade8279);
+        IDS.put("复制诊断 ID", R.string.text_90b001274cc77c26);
+        IDS.put("已复制到剪贴板", R.string.text_cce28dd1fcdf0c1e);
+        IDS.put("复制失败，请重试", R.string.text_86ee28991b99141f);
+        IDS.put("复制最近故障信息", R.string.text_4ea3d61fff6e2cb9);
+        IDS.put("远控数据也使用代理", R.string.text_665a97a8464abeb9);
+        IDS.put("网络代理", R.string.text_ef7c68a91bd4bc86);
+        IDS.put("请检查代理地址和账号设置。", R.string.text_22a891b6471e965c);
+        IDS.put("无法通过代理取得中继地址", R.string.text_b8d7c9534d54bf8d);
+        IDS.put("共享麦克风", R.string.text_2a59deab3344bfe0);
+        IDS.put("停止共享麦克风", R.string.text_95be7e209c430dbd);
+        IDS.put("连接中…", R.string.text_ee9ebe523d4205f8);
+        IDS.put("另一会话正在共享麦克风，请稍后重试", R.string.text_989c8ef2b1af367b);
+        IDS.put("被控电脑的虚拟麦克风不可用。请检查该电脑的音频设备后重试。", R.string.text_30e6acee013bae58);
+        IDS.put("无法使用本机麦克风。请检查默认输入设备和麦克风权限。", R.string.text_a4348376c4aaa42e);
+        IDS.put("麦克风连接失败，点击重试", R.string.text_151d2bfd6318f62f);
     }
     private LocalizationKeys() {}
 }

@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <mutex>
+#include <set>
+#include <tuple>
 #include <string>
 #include <vector>
 
@@ -78,7 +80,7 @@ std::vector<UsbmmiddAdapter> EnumerateUsbmmiddAdapters() {
 // working directory (the installer resolves usbmmIdd.dll relative to it).
 bool RunUsbmmiddInstaller(const UsbmmiddPackage& package,
                           const std::wstring& arguments, DWORD timeout_ms,
-                          std::string* error) {
+                          std::string* error, bool* restart_required = nullptr) {
   if (!package.Available()) {
     SetError(error, "usbmmidd_package_missing");
     return false;
@@ -109,6 +111,10 @@ bool RunUsbmmiddInstaller(const UsbmmiddPackage& package,
   }
   GetExitCodeProcess(process.hProcess, &exit_code);
   CloseHandle(process.hProcess);
+  if (restart_required && exit_code == 1) {
+    *restart_required = true;  // DevCon installed the driver and needs a reboot.
+    return true;
+  }
   if (exit_code != 0) {
     SetError(error, "usbmmidd_installer_exit:" + std::to_string(exit_code));
     return false;
@@ -136,14 +142,15 @@ bool WaitUntil(DWORD timeout_ms, Predicate predicate) {
 // failure only costs a stale device node after uninstall.
 void MarkUsbmmiddDriverInstalledByCrossDesk() {
   HKEY key = nullptr;
-  const LONG open = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kUsbmmiddInstallMarkerKey,
-                                    0, nullptr, 0, KEY_SET_VALUE, nullptr, &key,
-                                    nullptr);
+  const LONG open = RegCreateKeyExW(
+      HKEY_LOCAL_MACHINE, kUsbmmiddInstallMarkerKey, 0, nullptr, 0,
+      KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr);
   if (open != ERROR_SUCCESS) {
     LOG_WARN("usbmmidd: failed to record the driver install marker, error={}",
              open);
     return;
   }
+  // A fresh install can replace a pending removal (2) in the uninstaller's view.
   const DWORD value = 1;
   const LONG set = RegSetValueExW(key, kUsbmmiddInstallMarkerValue, 0, REG_DWORD,
                                   reinterpret_cast<const BYTE*>(&value),
@@ -461,10 +468,15 @@ UsbmmiddPackage LocateUsbmmiddPackage() {
   UsbmmiddPackage package;
   const std::filesystem::path base = CurrentExecutableDirectory();
   if (base.empty()) return package;
+  // A 32-bit CrossDesk process can run on a 64-bit Windows installation.
+  SYSTEM_INFO system{};
+  GetNativeSystemInfo(&system);
+  const auto installer_name = system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL
+                                  ? L"deviceinstaller.exe" : L"deviceinstaller64.exe";
   std::error_code ignored;
   for (const wchar_t* relative : kUsbmmiddPackageDirectories) {
     const std::filesystem::path directory = base / relative;
-    const std::filesystem::path installer = directory / kUsbmmiddInstallerName;
+    const std::filesystem::path installer = directory / installer_name;
     if (!std::filesystem::is_regular_file(installer, ignored)) continue;
     package.directory = directory;
     package.installer = installer;
@@ -473,6 +485,23 @@ UsbmmiddPackage LocateUsbmmiddPackage() {
     break;
   }
   return package;
+}
+
+bool ReadWindowsDisplayConfig(UINT32 flags, std::vector<DISPLAYCONFIG_PATH_INFO>& paths,
+                              std::vector<DISPLAYCONFIG_MODE_INFO>& modes) {
+  for (int retry = 0; retry < 4; ++retry) {
+    UINT32 p = 0, m = 0;
+    if (GetDisplayConfigBufferSizes(flags, &p, &m) != ERROR_SUCCESS) return false;
+    paths.resize((std::max)(p, 1u));
+    modes.resize((std::max)(m, 1u));
+    const LONG result = QueryDisplayConfig(flags, &p, paths.data(), &m, modes.data(), nullptr);
+    if (result == ERROR_INSUFFICIENT_BUFFER) continue;
+    if (result != ERROR_SUCCESS) return false;
+    paths.resize(p);
+    modes.resize(m);
+    return true;
+  }
+  return false;
 }
 
 int CountUsbmmiddMonitors() {
@@ -554,31 +583,52 @@ UsbmmiddStatus QueryUsbmmiddStatus() {
   return status;
 }
 
-bool InstallUsbmmiddDriver(const UsbmmiddPackage& package, std::string* error) {
-  if (IsUsbmmiddDriverInstalled()) return true;
+DWORD InstallUsbmmiddDriver(const UsbmmiddPackage& package, std::string* error) {
+  if (IsUsbmmiddDriverInstalled()) return ERROR_SUCCESS;
   if (package.inf.empty()) {
     SetError(error, "usbmmidd_inf_missing");
-    return false;
+    return ERROR_FILE_NOT_FOUND;
   }
   LOG_INFO("usbmmidd: installing driver from '{}'",
            Narrow(package.directory.wstring()));
   const std::wstring arguments = L"install \"" + package.inf.wstring() +
                                  L"\" " + kUsbmmiddHardwareId;
+  bool restart_required = false;
   if (!RunUsbmmiddInstaller(package, arguments, kDriverInstallTimeoutMs,
-                            error)) {
-    return false;
+                            error, &restart_required)) {
+    return ERROR_INSTALL_FAILURE;
+  }
+  if (restart_required) {
+    MarkUsbmmiddDriverInstalledByCrossDesk();
+    SetError(error, "usbmmidd_driver_restart_required");
+    return ERROR_SUCCESS_REBOOT_REQUIRED;
   }
   if (!WaitUntil(5000, IsUsbmmiddDriverInstalled)) {
     SetError(error, "usbmmidd_driver_not_present_after_install");
-    return false;
+    return ERROR_INSTALL_FAILURE;
   }
   MarkUsbmmiddDriverInstalledByCrossDesk();
-  return true;
+  return ERROR_SUCCESS;
 }
 
-bool PlugUsbmmiddMonitor(const UsbmmiddPackage& package, DWORD timeout_ms,
-                         std::string* error) {
-  const int before = CountUsbmmiddMonitors();
+namespace {
+// One connected target can have several possible source paths. An inactive
+// target still occupies a connector in the driver until it is unplugged.
+int CountConnectedUsbmmiddTargets() {
+  std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+  std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+  if (!ReadWindowsDisplayConfig(QDC_ALL_PATHS, paths, modes)) return -1;
+  std::set<std::tuple<LONG, DWORD, UINT32>> targets;
+  for (const auto& path : paths) {
+    const auto& target = path.targetInfo;
+    if (target.targetAvailable && IsUsbmmiddDisplayTarget(target))
+      targets.emplace(target.adapterId.HighPart, target.adapterId.LowPart, target.id);
+  }
+  return static_cast<int>(targets.size());
+}
+
+bool PlugAndWait(const UsbmmiddPackage& package, DWORD timeout_ms, int before,
+                 int (*count_monitors)(), std::string* error) {
   if (before >= kUsbmmiddMaxMonitors) {
     SetError(error, "usbmmidd_monitor_limit");
     return false;
@@ -587,24 +637,35 @@ bool PlugUsbmmiddMonitor(const UsbmmiddPackage& package, DWORD timeout_ms,
                             kInstallerCommandTimeoutMs, error)) {
     return false;
   }
-  if (!WaitUntil(timeout_ms,
-                 [before] { return CountUsbmmiddMonitors() > before; })) {
+  if (!WaitUntil(timeout_ms, [=] { return count_monitors() > before; })) {
     SetError(error, "usbmmidd_monitor_not_attached");
     return false;
   }
   return true;
 }
 
+}  // namespace
+
+bool PlugUsbmmiddMonitor(const UsbmmiddPackage& package, DWORD timeout_ms,
+                         std::string* error) {
+  return PlugAndWait(package, timeout_ms, CountUsbmmiddMonitors(), CountUsbmmiddMonitors, error);
+}
+
 bool UnplugUsbmmiddMonitor(const UsbmmiddPackage& package, DWORD timeout_ms,
                            std::string* error) {
-  const int before = CountUsbmmiddMonitors();
-  if (before == 0) return true;
-  if (!RunUsbmmiddInstaller(package, L"enableidd 0",
-                            kInstallerCommandTimeoutMs, error)) {
-    return false;
+  auto count_monitors = CountConnectedUsbmmiddTargets;
+  int before = count_monitors();
+  if (before <= 0) {  // Keep the GDI fallback for headless and legacy drivers.
+    count_monitors = CountUsbmmiddMonitors;
+    before = count_monitors();
   }
-  if (!WaitUntil(timeout_ms,
-                 [before] { return CountUsbmmiddMonitors() < before; })) {
+  if (before == 0) return true;
+  if (!RunUsbmmiddInstaller(package, L"enableidd 0", kInstallerCommandTimeoutMs, error))
+    return false;
+  if (!WaitUntil(timeout_ms, [=] {
+        const int remaining = count_monitors();
+        return remaining >= 0 && remaining < before;
+      })) {
     SetError(error, "usbmmidd_monitor_still_attached");
     return false;
   }
@@ -668,18 +729,26 @@ bool ApplyUsbmmiddDisplayMode(VirtualDisplayMode requested,
 }
 
 bool ProvisionUsbmmiddDisplay(VirtualDisplayMode mode, int* plugged,
-                              std::string* error) {
+                              std::string* error, bool for_privacy) {
   if (plugged != nullptr) *plugged = 0;
   const UsbmmiddPackage package = LocateUsbmmiddPackage();
   if (!package.Available()) {
     SetError(error, "usbmmidd_package_missing");
     return false;
   }
-  if (!InstallUsbmmiddDriver(package, error)) return false;
-  if (CountUsbmmiddMonitors() == 0) {
-    if (!PlugUsbmmiddMonitor(package, 10 * 1000, error)) return false;
+  if (InstallUsbmmiddDriver(package, error) != ERROR_SUCCESS) return false;
+  const auto count = for_privacy ? CountConnectedUsbmmiddTargets : CountUsbmmiddMonitors;
+  const int before = count();
+  if (before < 0) {
+    SetError(error, "usbmmidd_display_query_failed");
+    return false;
+  }
+  if (before == 0) {
+    if (!PlugAndWait(package, 10000, before, count, error)) return false;
     if (plugged != nullptr) *plugged = 1;
   }
+  // The privacy guard selects the resolution when it isolates the target.
+  if (for_privacy) return true;
   std::string mode_error;
   if (!ApplyUsbmmiddDisplayMode(mode, &mode_error)) {
     LOG_WARN("usbmmidd: keeping the driver default mode, error={}", mode_error);
@@ -688,15 +757,10 @@ bool ProvisionUsbmmiddDisplay(VirtualDisplayMode mode, int* plugged,
 }
 
 bool ReleaseUsbmmiddDisplays(int count, std::string* error) {
-  const int to_unplug = (std::min)(count, CountUsbmmiddMonitors());
-  if (to_unplug <= 0) return true;
+  if (count <= 0) return true;
   const UsbmmiddPackage package = LocateUsbmmiddPackage();
-  if (!package.Available()) {
-    SetError(error, "usbmmidd_package_missing");
-    return false;
-  }
-  for (int index = 0; index < to_unplug; ++index) {
-    if (!UnplugUsbmmiddMonitor(package, 10 * 1000, error)) return false;
+  for (int index = 0; index < count; ++index) {
+    if (!UnplugUsbmmiddMonitor(package, 10000, error)) return false;
   }
   return true;
 }
