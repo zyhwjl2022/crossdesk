@@ -2133,20 +2133,24 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
             sender:(std::string_view)sender
         generation:(uint64_t)generation {
   if (!data || size == 0 || !sourceID) return;
+  // The host may deliver the trust challenge on the generic reliable channel
+  // instead of the control stream (the Android host does when its peer id maps
+  // to the controller identity channel). Answer it before any stream filter so
+  // a paired controller is not rejected for a challenge it never saw.
+  if (DeviceTrustIdentity::IsChallenge(std::string_view(data, size))) {
+    const std::string challenge(data, size);
+    dispatch_async(_rtcQueue, ^{
+      if (![self isControllerGenerationActive:generation] || !self->_state->controller_peer ||
+          !self->_state->trust) return;
+      auto proof = self->_state->trust->ChallengeResponse(challenge,
+          self->_state->identity_base, "CrossDesk iOS");
+      if (proof && !proof->empty())
+        MiniRtcSendReliableDataFrame(self->_state->controller_peer, proof->data(), proof->size(), kControlStream);
+    });
+    return;
+  }
   const std::string source(sourceID, sourceIDSize);
   if (source == kControlStream) {
-    if (DeviceTrustIdentity::IsChallenge(std::string_view(data, size))) {
-      const std::string challenge(data, size);
-      dispatch_async(_rtcQueue, ^{
-        if (![self isControllerGenerationActive:generation] || !self->_state->controller_peer ||
-            !self->_state->trust) return;
-        auto proof = self->_state->trust->ChallengeResponse(challenge,
-            self->_state->identity_base, "CrossDesk iOS");
-        if (proof && !proof->empty())
-          MiniRtcSendReliableDataFrame(self->_state->controller_peer, proof->data(), proof->size(), kControlStream);
-      });
-      return;
-    }
     RemoteAction action{};
     if (!action.from_json(std::string(data, size))) return;
     if (action.type == ControlType::microphone_status) {
