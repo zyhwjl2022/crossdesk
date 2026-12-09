@@ -250,14 +250,29 @@ jobs:
       - name: Build arm64 APKs
         working-directory: apps/android
         env:
-          # Maven Central answers 429 for shared runner IPs; its default is a
-          # handful of quick retries, which is not enough to ride that out.
-          GRADLE_OPTS: "-Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=2000"
+          # Maven Central answers 429 for shared runner IPs. Gradle's silent
+          # retry gives up too quickly, so retry the whole build a few times
+          # with a growing pause; a rate limit is transient and the resolved
+          # artifacts survive between attempts in the Gradle cache.
+          GRADLE_OPTS: "-Dorg.gradle.internal.repository.max.retries=10 -Dorg.gradle.internal.repository.initial.backoff=3000"
         run: |
-          ./gradlew --no-daemon --stacktrace \
-            -PcrossdeskVersionName="${ANDROID_VERSION_NAME}" \
-            -PcrossdeskVersionCode="${ANDROID_VERSION_CODE}" \
-            :app:assembleDebug :app:assembleRelease
+          for attempt in 1 2 3; do
+            echo "::group::Gradle build attempt ${attempt}"
+            if ./gradlew --no-daemon --stacktrace \
+                 -PcrossdeskVersionName="${ANDROID_VERSION_NAME}" \
+                 -PcrossdeskVersionCode="${ANDROID_VERSION_CODE}" \
+                 :app:assembleDebug :app:assembleRelease; then
+              echo "::endgroup::"
+              exit 0
+            fi
+            echo "::endgroup::"
+            if (( attempt == 3 )); then
+              echo "::error::Gradle build failed after ${attempt} attempts"
+              exit 1
+            fi
+            # Only a transient failure is worth retrying; wait it out.
+            sleep $(( attempt * 45 ))
+          done
 
       - name: Save native dependencies after the build
         if: steps.native-cache-key.outputs.incremental != 'true' && steps.native-cache.outputs.cache-hit != 'true'
