@@ -534,6 +534,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var localIdentity = ""
     @Published private(set) var identityStorageWarning: String?
     @Published private(set) var isConnecting = false
+    /// Fills as the handshake advances, so the connection page shows movement
+    /// instead of a spinner that says nothing about progress.
+    @Published private(set) var connectionProgress: Double = 0
     @Published private(set) var isConnected = false {
         didSet {
             if oldValue && !isConnected { stopMicrophone(); audioPlayer.setEnabled(false) }
@@ -912,6 +915,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         rejectedPasswordPrompt = nil
         self.password = password
         pendingRememberPassword = rememberPassword
+        connectionProgress = 0
         connect()
     }
 
@@ -1199,6 +1203,13 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
               !privacyScreen.unlockNotice else { return }
         keyboardInputStatus = ""
         sendKeyChord(action.rawValue, modifiers: [])
+    }
+
+    /// The handshake only moves forward: stages can report out of order and a
+    /// late report must not pull the bar back.
+    private func advanceConnectionProgress(_ value: Double) {
+        guard isConnecting || value >= 1, value > connectionProgress else { return }
+        connectionProgress = min(value, 1)
     }
 
     private func checkRemoteVersionIfNeeded() {
@@ -1882,14 +1893,20 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
               remoteID.isEmpty || remoteID == activeRemoteID else {
             return
         }
+        // A suspend closes the peer on purpose; do not turn those callbacks into
+        // a failure that would tear the session down.
+        if backgroundSuspended, [3, 4, 5].contains(state.rawValue) { return }
         isConnected = state.rawValue == 1
         if !isConnected {
             cancelVideoRecovery()
         }
         isConnecting = [0, 2].contains(state.rawValue)
         switch state.rawValue {
-        case 0: connectionStatus = NSLocalizedString("正在建立远程连接", comment: "")
+        case 0:
+            advanceConnectionProgress(0.35)   // signalling up, building the link
+            connectionStatus = NSLocalizedString("正在建立远程连接", comment: "")
         case 1:
+            advanceConnectionProgress(1.0)
             verifiedHostKey = detail
             connectionStatus = NSLocalizedString("已连接", comment: "")
             startPrivacyMonitoring()
@@ -1901,7 +1918,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             recordSuccessfulConnectionIfNeeded()
             updateAudioPlayback()
             AppOrientation.setSessionAutoRotate(preferences.autoRotate)
-        case 2: connectionStatus = NSLocalizedString("正在收集 ICE 候选", comment: "")
+        case 2:
+            advanceConnectionProgress(0.7)    // gathering ICE candidates
+            connectionStatus = NSLocalizedString("正在收集 ICE 候选", comment: "")
         case 3: finishConnection(withError: NSLocalizedString("网络连接已中断，请重新连接。", comment: ""))
         case 4:
             if detail.hasPrefix("HostKeyChanged:") {
