@@ -45,6 +45,39 @@
 
 - **双指上下滑动的方向与上游相反**（`RemoteTouchInputView.handleWheel`，只有 Y 轴取反）。上游对 X、Y 两轴都取反，导致屏幕上的双指手势与配对触控板路径（`handlePhysicalWheel`，Y 轴不取反）在同一个手指动作下滚动方向相反。本 fork 让 Y 轴与触控板路径一致。合并上游时若此处冲突，**保留我们的 Y 轴**，不要顺手改回上游写法。
 
+### 自有 iOS 功能与合并方式
+
+上游 `dev` 在 1.7.9 重写了 iOS 的触摸、光标与画中画层；本 fork 同期在 iOS 上也有大量自有改动。两边在同一批文件上做了互不相交的大改，**逐提交 cherry-pick 基本必然冲突**（实测 54 个提交里 49 个冲突），不要走那条路。
+
+正确做法是**以上游 iOS 源码为基准，把自有功能逐项移植回来**。目前需要保留的自有功能：
+
+- **后台挂起与恢复**：`RemoteSessionModel` 里 `scheduleSuspendForBackground` / `suspendConnectionForBackground` / `resumeConnectionAfterBackground` / `attemptResume`，配合 `RemoteAudioPlayer.beginBackgroundKeepAlive`（保持音频会话存活，否则进程被冻结、信令心跳无法应答）。上游只有 `applicationDidEnterBackground` 与 `suspendVideoForBackground`，**没有**连接挂起/恢复。
+- **版本检查开关**：`ignoresRemoteVersionCheck`（模型 + 设置页），默认开启。
+- **Android 主机支持**：`RemoteHostPlatform.android`、`usesTouchOnly`、`AndroidGlobalAction`（back/home/menu/power）。
+- **三段式键盘标签**：`RemoteKeyboardModeTabs`，复用上游已有的 `RemoteKeyboardMode`（system/computer/shortcuts），挂在两个键盘工具栏里，使三种键盘都是一键可达，而不是藏在省略号菜单里。
+- **连接页确定性进度**：`connectionProgress` + `advanceConnectionProgress`（只前进不回退，每次尝试重置）。
+- **信任挑战前置应答**：`CrossDeskRTCBridge.mm` 的 `handleData` 里，`DeviceTrustIdentity::IsChallenge` 必须在 `source == kControlStream` 判断**之前**处理——Android 主机会从通用可靠通道发挑战，放在控制流分支里会让已配对的 iPhone 静默丢弃它。
+- **双指滚动 Y 轴**：见上一节。
+
+以下功能上游已自行实现，**不要再移植我们的版本**（会把上游重写过的层弄坏）：
+
+- **底部功能栏**（`Input/FunctionKeyKeyboard.swift`）：与本 fork 的版本字节相同。
+- **多指全状态快照**：上游 `RemoteTouchInputView.contactIDs` 每帧遍历所有手指，与我们的 `liveContacts` 等价。
+- **画中画**：上游提供 `automaticStartEnabled` 用户开关（设置页「切换应用时进入画中画」），默认开启；本 fork 原先的「硬性禁止自动」由用户关闭该开关即可达到同样效果。
+- **设备信任诊断**：我们加过又删了（`c8591da5` / `ce0cda70` 互相抵消），不要恢复。
+
+**本地验证**（改动 iOS 后必须先跑，不要只靠 CI）：
+
+```
+swiftc -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+  -target arm64-apple-ios16.0 \
+  -import-objc-header apps/ios/CrossDeskMobile/CrossDeskMobile-Bridging-Header.h \
+  -I apps/ios/CrossDeskMobile/Bridge \
+  $(find apps/ios/CrossDeskMobile -name "*.swift")
+```
+
+必须 0 error。`xcodebuild` 本地会卡在 MiniRTC 原生构建阶段（缺依赖），所以 `-typecheck` 才是在本地最可靠的门禁；最终仍以 `fork-ios.yml` 为准。
+
 ## Android 构建与产物
 
 - 只构建 **arm64**：产物为 `crossdesk-android-arm64-v<版本>.apk`，与上游命名一致。
