@@ -36,38 +36,63 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var session: RemoteSessionModel
 
-    var body: some View {
-        Group {
-            if session.sessionVisible {
-                RemoteSessionView(session: session)
-                    .transition(.opacity)
-            } else {
-                NavigationStack {
-                    ConnectionHomeView(session: session)
-                        .navigationTitle("")
-                        .navigationBarTitleDisplayMode(.inline)
-                        // Keep inbox and detail in the same value-based stack.
-                        // Mixing an isPresented inbox with a value-based detail
-                        // can reinsert the inbox above the detail on updates.
-                        .navigationDestination(for: HomeDestination.self) { destination in
-                            switch destination {
-                            case .settings:
-                                ServerSettingsView(session: session)
-                            case .announcements:
-                                AnnouncementInboxView(session: session, inbox: session.announcements)
-                            case .announcement(let selection):
-                                AnnouncementDetailView(inbox: session.announcements, selection: selection)
-                            }
-                        }
+    private var homeScreen: some View {
+        NavigationStack {
+            ConnectionHomeView(session: session)
+                .navigationTitle("")
+                .navigationBarTitleDisplayMode(.inline)
+                // Keep inbox and detail in the same value-based stack.
+                // Mixing an isPresented inbox with a value-based detail
+                // can reinsert the inbox above the detail on updates.
+                .navigationDestination(for: HomeDestination.self) { destination in
+                    switch destination {
+                    case .settings:
+                        ServerSettingsView(session: session)
+                    case .announcements:
+                        AnnouncementInboxView(session: session, inbox: session.announcements)
+                    case .announcement(let selection):
+                        AnnouncementDetailView(inbox: session.announcements, selection: selection)
+                    }
                 }
-                .toolbarBackground(Color(.systemGroupedBackground), for: .navigationBar)
-                .toolbarBackground(.visible, for: .navigationBar)
-                .transition(.opacity)
+        }
+        .toolbarBackground(Color(.systemGroupedBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+    }
+
+    /// The chosen appearance wins everywhere. With "follow system" the session
+    /// keeps its dark chrome, since that page is designed for it, while the rest
+    /// of the app follows the device.
+    private var preferredColorScheme: ColorScheme? {
+        switch session.appearance {
+        case .light: return .light
+        case .dark: return .dark
+        case .system: return session.sessionVisible ? .dark : nil
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            if session.sessionVisible || session.keepsVideoLayerMountedForPictureInPicture {
+                RemoteSessionView(session: session)
+                    // A Picture in Picture window draws from the session's display
+                    // layer, so the view has to stay fully rendered while a window
+                    // is up; removing it made the window render black. It is
+                    // covered by the home screen instead of being made
+                    // transparent, because a transparent view may stop drawing.
+                    .allowsHitTesting(session.sessionVisible)
+                    .transition(.opacity)
+            }
+            if !session.sessionVisible {
+                homeScreen
+                    // Opaque, so the session view kept alive behind it for PiP
+                    // never shows through.
+                    .background(Color(.systemGroupedBackground))
+                    .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: session.sessionVisible)
         .environmentObject(session.appUpdates)
-        .preferredColorScheme(session.sessionVisible ? .dark : .light)
+        .preferredColorScheme(preferredColorScheme)
         .sheet(isPresented: Binding(
             get: { session.privacyNoticeVisible },
             set: { if !$0 { session.dismissPrivacyNotice() } }
@@ -81,7 +106,6 @@ struct ContentView: View {
             get: { session.connectionFailureMessage != nil },
             set: { if !$0 { session.dismissConnectionFailure() } }
         )) {
-            Button(NSLocalizedString("复制最近故障信息", comment: "")) { session.copyDiagnostics(lastFailure: true) }
             if let change = session.hostKeyChange {
                 Button(NSLocalizedString("连接新设备", comment: "")) {
                     session.requestedPasswordPrompt = .init(target: change.target, expectedKey: change.observed)
@@ -310,10 +334,17 @@ private struct ConnectionHomeView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
 
-            if session.isConnecting {
-                connectionProgressOverlay
-            }
-
+        }
+        // A full-screen cover, not an overlay: an overlay inside the navigation
+        // stack still leaves its toolbar (settings, messages) and the status bar
+        // visible above it.
+        .fullScreenCover(isPresented: Binding(
+            get: { session.isConnecting && !session.isConnected },
+            set: { _ in }
+        )) {
+            connectionProgressOverlay
+                .statusBarHidden(true)
+                .interactiveDismissDisabled()
         }
         .toolbar {
             if #available(iOS 26.0, *) {
@@ -344,7 +375,7 @@ private struct ConnectionHomeView: View {
         .onValueChange(of: session.requestedPasswordPrompt) { prompt in
             guard let prompt else { return }
             session.requestedPasswordPrompt = nil
-            connectOrPromptForPassword(for: prompt.target, replacement: prompt.expectedKey)
+            presentPasswordPrompt(for: prompt.target, replacement: prompt.expectedKey)
         }
         .sheet(item: $groupDevice) { device in
             RecentGroupEditor(device: device, groups: recentGroups) { groups in
@@ -491,7 +522,7 @@ private struct ConnectionHomeView: View {
                             radius: 8, y: 2)
 
                 Button {
-                    connectOrPromptForPassword(for: trimmedRemoteID)
+                    presentPasswordPrompt(for: trimmedRemoteID)
                 } label: {
                     Text(NSLocalizedString("连接", comment: ""))
                         .font(.system(size: 16, weight: .bold))
@@ -616,7 +647,9 @@ private struct ConnectionHomeView: View {
                                 connection: connection,
                                 thumbnail: session.thumbnailImage(for: connection),
                                 online: session.isRecentConnectionOnline(connection),
-                                connect: { connectOrPromptForPassword(for: connection.remoteID) },
+                                connect: {
+                                    connectRecent(connection)
+                                },
                                 rename: { session.editRecentConnection(connection.id, alias: $0) },
                                 editGroups: { groupDevice = connection },
                                 delete: {
@@ -640,59 +673,77 @@ private struct ConnectionHomeView: View {
     }
 
     private var connectionProgressOverlay: some View {
-        ZStack {
-            Color.clear
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { }
-
-            VStack(spacing: 0) {
-                VStack(spacing: 14) {
-                    ProgressView()
-                        .controlSize(.large)
-                        .tint(connectionAccent)
-
-                    VStack(spacing: 6) {
-                        Text(NSLocalizedString("正在连接", comment: ""))
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Text(session.connectionStatus)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .frame(minHeight: 36)
-                    }
-                }
-                .padding(.horizontal, 26)
-                .padding(.top, 24)
-                .padding(.bottom, 20)
-
-                Divider()
-
-                Button(role: .cancel, action: session.disconnect) {
-                    Text(NSLocalizedString("取消连接", comment: ""))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.red)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 46)
-                }
-                .buttonStyle(.plain)
+        VStack(spacing: 0) {
+            // The home screen's signalling status, kept visible here too so the
+            // page does not look like it lost the connection state.
+            HStack(spacing: 0) {
+                signalStatusBadge
+                Spacer(minLength: 0)
             }
-            .frame(width: 292)
-            .background(Color.white,
-                        in: RoundedRectangle(cornerRadius: 24,
-                                             style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(Color(.separator).opacity(0.24), lineWidth: 0.8)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+
+            Spacer(minLength: 0)
+
+            VStack(spacing: 16) {
+                Text(NSLocalizedString("正在连接", comment: ""))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                Text(session.connectionStatus)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.72))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .frame(minHeight: 40)
+
+                StageProgressBar(progress: session.connectionProgress)
+                    .frame(width: 180)
+                    .padding(.top, 4)
             }
-            .shadow(color: .black.opacity(0.22), radius: 28, y: 10)
+            .padding(.horizontal, 32)
+
+            Spacer(minLength: 0)
+
+            Button(role: .cancel, action: session.disconnect) {
+                Text(NSLocalizedString("取消连接", comment: ""))
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(Color.white.opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 88)
+            .padding(.bottom, 64)
         }
-        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
+        .transition(.opacity)
     }
 
-    private func connectOrPromptForPassword(for identifier: String, replacement: String? = nil) {
+    /// Fills as the handshake advances through its stages.
+    private struct StageProgressBar: View {
+        let progress: Double
+
+        var body: some View {
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.18))
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: max(2, width * min(max(progress, 0), 1)))
+                        .animation(.easeInOut(duration: 0.45), value: progress)
+                }
+            }
+            .frame(height: 3)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func presentPasswordPrompt(for identifier: String, replacement: String? = nil) {
         guard !passwordPromptVisible, session.canStartConnection else { return }
         guard session.hasNetworkConsent else {
             remoteIDFocused = false
@@ -706,14 +757,15 @@ private struct ConnectionHomeView: View {
         }
         remoteIDFocused = false
         guard let target = session.connectionTarget(trimmed) else { return }
-        session.remoteID = target
-        if replacement == nil, let saved = session.savedCredential(for: target) {
+        if replacement == nil, CrossDeskRTCBridge.isDomainEndpoint(target),
+           let saved = session.savedCredential(for: target) {
+            session.remoteID = target
             session.connect(password: saved, rememberPassword: true, saved: true)
             return
         }
         replacementKey = replacement
         promptRemoteID = target
-        promptPassword = ""
+        promptPassword = CrossDeskRTCBridge.isDomainEndpoint(target) ? "" : session.savedPassword(for: target)
         promptRememberPassword = session.remembersPassword(for: target)
         passwordPromptVisible = true
     }
@@ -726,6 +778,19 @@ private struct ConnectionHomeView: View {
                 String(digits[start..<min(start + 3, digits.count)])
             }
             .joined(separator: " ")
+    }
+
+    private func connectRecent(_ connection: RecentConnection) {
+        guard !passwordPromptVisible, session.canStartConnection else { return }
+        session.remoteID = connection.remoteID
+        remoteIDFocused = false
+
+        if connection.remembersPassword,
+           let savedPassword = session.savedCredential(for: connection.remoteID) {
+            session.connect(password: savedPassword, rememberPassword: true, saved: true)
+        } else {
+            presentPasswordPrompt(for: connection.remoteID)
+        }
     }
 }
 
@@ -1099,13 +1164,10 @@ struct VideoSettingSegments: UIViewRepresentable {
 private struct ServerSettingsView: View {
     @EnvironmentObject private var appUpdates: AppUpdateChecker
     @ObservedObject var session: RemoteSessionModel
-    @ObservedObject private var pictureInPicture: RemotePictureInPicture
     @State private var profileDeviceID = ""
     @State private var serverConfigurationExpanded = false
     @State private var usesCustomServer: Bool
     @State private var customServerHost: String
-    @State private var proxyRemoteSession: Bool
-    @State private var proxyAddress: String
     @State private var customServerPort: String
     @State private var serverConfigurationError: String?
     @FocusState private var focusedServerField: ServerField?
@@ -1131,14 +1193,11 @@ private struct ServerSettingsView: View {
     }
 
     private enum ServerField: Hashable {
-        case host, port, proxy
+        case host, port
     }
 
     init(session: RemoteSessionModel) {
         self.session = session
-        self.pictureInPicture = session.pictureInPicture
-        _proxyRemoteSession = State(initialValue: session.proxyRemoteSession)
-        _proxyAddress = State(initialValue: session.signalingProxy)
         let server = session.customServer
         _usesCustomServer = State(initialValue: server != nil)
         _customServerHost = State(initialValue: server?.host ?? "")
@@ -1172,10 +1231,9 @@ private struct ServerSettingsView: View {
                 }
                 .pickerStyle(.segmented)
             }
-            Toggle(NSLocalizedString("虚拟鼠标按键跟随指针", comment: ""), isOn: profile.mouseBarFollowsPointer)
         }
         let panTitle = NSLocalizedString("光标贴边时画面行为", comment: "")
-        let panHelp = NSLocalizedString("双指滚动远程页面。放大后可用三指拖动画面。", comment: "")
+        let panHelp = NSLocalizedString("两种模式都可以用双指拖动画面。", comment: "")
         Section {
             Picker(panTitle, selection: profile.fixedPicture) {
                 Text(NSLocalizedString("自动平移", comment: "")).tag(false)
@@ -1216,15 +1274,20 @@ private struct ServerSettingsView: View {
                 .pickerStyle(.segmented)
             }
         }
-        Section(NSLocalizedString("屏幕方向", comment: "")) {
-            settingsToggle(NSLocalizedString("自动旋转屏幕", comment: ""), isOn: profile.autoRotate,
-                           help: NSLocalizedString("手机全屏会话中，开启后跟随手机方向，关闭后保持横屏。", comment: ""))
-        }
     }
 
     @ViewBuilder private var applicationSettings: some View {
-        Section {
-            Toggle(NSLocalizedString("切换应用时进入画中画", comment: ""), isOn: $pictureInPicture.automaticStartEnabled)
+        Section(NSLocalizedString("屏幕方向", comment: "")) {
+            settingsToggle(NSLocalizedString("连接建立后锁定横屏", comment: ""), isOn: $session.autoLandscape,
+                           help: NSLocalizedString("默认关闭。开启后，iPhone 连接时进入并保持横屏；关闭时跟随设备方向。iPad 不受影响。", comment: ""))
+        }
+        Section(NSLocalizedString("外观", comment: "")) {
+            Picker(NSLocalizedString("外观", comment: ""), selection: $session.appearance) {
+                ForEach(RemoteAppearance.allCases, id: \.self) { item in
+                    Text(NSLocalizedString(item.title, comment: "")).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
         }
         Section(NSLocalizedString("版本检查", comment: "")) {
             settingsToggle(NSLocalizedString("忽略被控端版本检查", comment: ""),
@@ -1253,18 +1316,6 @@ private struct ServerSettingsView: View {
                             .focused($focusedServerField, equals: .port)
                             .accessibilityLabel(NSLocalizedString("服务器端口", comment: ""))
                     }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle(NSLocalizedString("远控数据也使用代理", comment: ""), isOn: $proxyRemoteSession)
-                    Text(NSLocalizedString("网络代理", comment: ""))
-                    TextField(NSLocalizedString("proxy:8080（留空直连）", comment: ""), text: $proxyAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .focused($focusedServerField, equals: .proxy)
-                        .submitLabel(.done)
-                        .onSubmit { focusedServerField = nil }
-                        .accessibilityLabel(NSLocalizedString("HTTP 代理", comment: ""))
                 }
             } label: {
                 HStack {
@@ -1391,19 +1442,11 @@ private struct ServerSettingsView: View {
         focusedServerField = nil
         customServerHost = ""
         customServerPort = ""
-        validateAndApplyServerConfiguration()
+        session.setCustomServer(nil)
     }
 
     private func validateAndApplyServerConfiguration() {
-        guard let proxy = CrossDeskRTCBridge.normalizedProxy(proxyAddress, full: proxyRemoteSession) else {
-            serverConfigurationError = NSLocalizedString("请检查代理地址和账号设置。", comment: "")
-            return
-        }
-        guard usesCustomServer else {
-            serverConfigurationError = nil
-            session.setNetworkSettings(server: nil, proxy: proxy, full: proxyRemoteSession)
-            return
-        }
+        guard usesCustomServer else { return }
         let host = customServerHost.trimmingCharacters(in: .whitespacesAndNewlines)
         let port = customServerPort.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty else {
@@ -1417,6 +1460,6 @@ private struct ServerSettingsView: View {
         serverConfigurationError = nil
         customServerHost = host
         customServerPort = String(portNumber)
-        session.setNetworkSettings(server: SignalServerConfiguration(host: host, signalPort: portNumber), proxy: proxy, full: proxyRemoteSession)
+        session.setCustomServer(SignalServerConfiguration(host: host, signalPort: portNumber))
     }
 }

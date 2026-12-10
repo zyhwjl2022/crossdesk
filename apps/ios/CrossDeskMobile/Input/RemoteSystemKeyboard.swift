@@ -217,7 +217,6 @@ final class RemoteKeyboardController: UIViewController, ObservableObject {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         rememberKeyboardHeight()
-        geometry?.refreshCoveredFrames()
     }
 
     func rememberKeyboardHeight() {
@@ -235,10 +234,6 @@ final class RemoteKeyboardController: UIViewController, ObservableObject {
     func stop() {
         guard acceptingInput else { return }
         acceptingInput = false
-        if geometry?.systemInputBar === inputBar {
-            geometry?.systemInputBar = nil
-            geometry?.refreshCoveredFrames()
-        }
         finishKeyboardPresentation()
         editor.stop()
         inputBar.switchKeyboard = nil
@@ -263,35 +258,6 @@ final class RemoteKeyboardGeometry: ObservableObject {
     private var heights: [String: CGFloat] = [:]
     weak var systemInputBar: UIView?
     weak var computerPanel: UIView?
-    weak var inputSurface: UIView? {
-        didSet { refreshCoveredFrames() }
-    }
-    @Published private(set) var coveredFrames: [CGRect] = []
-    private var frameUpdatePending = false
-
-    private func frames(in surface: UIView) -> [CGRect] {
-        guard let window = surface.window else { return [] }
-        var frames = [systemInputBar, computerPanel].compactMap { panel -> CGRect? in
-            guard let panel, panel.window === window else { return nil }
-            return panel.convert(panel.bounds, to: surface)
-        }
-        if systemInputBar?.window === window {
-            frames.append(surface.keyboardLayoutGuide.layoutFrame)
-        }
-        return frames.map { $0.intersection(surface.bounds) }.filter { !$0.isEmpty }
-    }
-
-    func refreshCoveredFrames() {
-        guard !frameUpdatePending, (inputSurface.map(frames(in:)) ?? []) != coveredFrames else { return }
-        frameUpdatePending = true
-        // UIKit and SwiftUI can lay out the keyboard and video in either order.
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.frameUpdatePending = false
-            let frames = self.inputSurface.map(self.frames(in:)) ?? []
-            if frames != self.coveredFrames { self.coveredFrames = frames }
-        }
-    }
 
     func visibleHeight(in surface: UIView, at point: CGPoint? = nil) -> CGFloat {
         guard let window = surface.window else { return surface.bounds.height }
@@ -362,8 +328,10 @@ private final class RemoteKeyboardHostView: UIView {
 
 /// Both replacement panels use the same edge controls and layout. Only the
 /// center content changes, so switching panels cannot move the return label.
+/// The one mode bar the on-screen keyboards share: three destinations, the
+/// current one in the accent colour with an underline beneath it.
 struct RemoteKeyboardModeTabs: View {
-    typealias Mode = RemoteKeyboardMode
+    enum Mode { case system, shortcuts, computer }
 
     /// Shared with the UIKit bar: same height, same font, same underline gap, so
     /// the two implementations cannot drift apart again.
@@ -420,42 +388,6 @@ struct RemoteKeyboardModeTabs: View {
 
 /// Use the same UIKit symbol layout in both the native and SwiftUI toolbars.
 /// Matching font sizes alone still gives their symbols different baselines.
-
-struct RemoteKeyboardToolbar<Center: View>: View {
-    let switchKeyboard: () -> Void
-    let more: () -> Void
-    var moreAccessibilityLabel = NSLocalizedString("更多快捷键", comment: "")
-    let dismiss: () -> Void
-    var dismissAccessibilityLabel = NSLocalizedString("收起键盘", comment: "")
-    @ViewBuilder var center: () -> Center
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Button(NSLocalizedString("系统键盘", comment: ""), action: switchKeyboard)
-                .font(.system(size: 15, weight: .medium))
-                .frame(minWidth: 80, minHeight: 44)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel(NSLocalizedString("切换到系统键盘", comment: ""))
-            center()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button(action: more) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 17))
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel(moreAccessibilityLabel)
-            RemoteKeyboardDismissButton(accessibilityLabel: dismissAccessibilityLabel, action: dismiss)
-                .frame(width: 44, height: 44)
-        }
-        .padding(.horizontal, 4)
-        .frame(height: 44)
-        .foregroundStyle(Color(uiColor: .label))
-        .buttonStyle(.plain)
-    }
-}
-
-/// Use the same UIKit symbol layout in both the native and SwiftUI toolbars.
-/// Matching font sizes alone still gives their symbols different baselines.
 struct RemoteKeyboardDismissButton: UIViewRepresentable {
     static let sideLength: CGFloat = 44
     let accessibilityLabel: String
@@ -505,10 +437,9 @@ final class RemoteKeyboardInputBar: UIView {
     var showShortcuts: (() -> Void)?
     var sendShortcut: ((RemoteShortcut) -> Void)?
     var dismiss: (() -> Void)?
-    private let shortcutRow = UIStackView()
-    private var shortcuts: [RemoteShortcut] = []
     private let statusLabel = UILabel()
-    private let row = UIStackView()
+    /// Held so the hosted SwiftUI bar is not deallocated with its temporary.
+    private var tabsHost: UIHostingController<RemoteKeyboardModeTabs>?
     private var status = ""
     private var statusHeight: CGFloat = 0
     private var heightConstraint: NSLayoutConstraint!
@@ -516,54 +447,34 @@ final class RemoteKeyboardInputBar: UIView {
     init() {
         super.init(frame: .zero)
         backgroundColor = .clear
-        tintColor = .label
         heightConstraint = heightAnchor.constraint(equalToConstant: Self.barHeight)
         heightConstraint.isActive = true
 
-        let computerButton = UIButton(type: .system)
-        computerButton.setTitle(NSLocalizedString("电脑键盘", comment: ""), for: .normal)
-        computerButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        computerButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        computerButton.accessibilityLabel = NSLocalizedString("切换到电脑键盘", comment: "")
-        computerButton.addTarget(self, action: #selector(switchToComputer), for: .touchUpInside)
-
-        let dismissButton = RemoteKeyboardDismissButton.makeButton()
-        dismissButton.accessibilityLabel = NSLocalizedString("收起系统键盘", comment: "")
-        dismissButton.addTarget(self, action: #selector(hideKeyboard), for: .touchUpInside)
-
-        let moreButton = UIButton(type: .system)
-        moreButton.setImage(UIImage(systemName: "ellipsis"), for: .normal)
-        moreButton.accessibilityLabel = NSLocalizedString("更多快捷键", comment: "")
-        moreButton.addTarget(self, action: #selector(openShortcuts), for: .touchUpInside)
-        let scroll = UIScrollView()
-        scroll.showsHorizontalScrollIndicator = false
-        shortcutRow.axis = .horizontal
-        shortcutRow.spacing = 2
-        shortcutRow.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(shortcutRow)
+        // One implementation only: the accessory hosts the same SwiftUI bar the
+        // other two keyboards use, instead of a UIKit copy that had to be kept in
+        // step by hand.
+        let tabs = RemoteKeyboardModeTabs(
+            mode: .system,
+            select: { [weak self] target in
+                guard let self else { return }
+                switch target {
+                case .system: break
+                case .shortcuts: self.showShortcuts?()
+                case .computer: self.switchKeyboard?()
+                }
+            },
+            dismiss: { [weak self] in self?.dismiss?() }
+        )
+        let host = UIHostingController(rootView: tabs)
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(host.view)
+        tabsHost = host
         NSLayoutConstraint.activate([
-            shortcutRow.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            shortcutRow.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            shortcutRow.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            shortcutRow.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            shortcutRow.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
-            moreButton.widthAnchor.constraint(equalToConstant: 44)
-        ])
-
-        row.axis = .horizontal
-        row.alignment = .fill
-        row.spacing = 4
-        for item in [computerButton, scroll, moreButton, dismissButton] { row.addArrangedSubview(item) }
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        NSLayoutConstraint.activate([
-            // Keep the minimum touch width while allowing longer translations.
-            computerButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
-            dismissButton.widthAnchor.constraint(equalToConstant: RemoteKeyboardDismissButton.sideLength),
-            row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
-            row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -4),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor),
-            row.heightAnchor.constraint(equalToConstant: Self.barHeight)
+            host.view.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
+            host.view.bottomAnchor.constraint(equalTo: bottomAnchor),
+            host.view.heightAnchor.constraint(equalToConstant: Self.barHeight)
         ])
 
         statusLabel.font = .systemFont(ofSize: 12)
@@ -587,23 +498,10 @@ final class RemoteKeyboardInputBar: UIView {
         setNeedsLayout()
     }
 
-    func setShortcuts(_ items: [RemoteShortcut]) {
-        guard items != shortcuts else { return }
-        shortcuts = items
-        for child in shortcutRow.arrangedSubviews { shortcutRow.removeArrangedSubview(child); child.removeFromSuperview() }
-        for item in items {
-            let button = UIButton(type: .system)
-            button.setTitle(item.title, for: .normal)
-            button.titleLabel?.font = .systemFont(ofSize: 13)
-            button.accessibilityLabel = item.title + ", " + item.chord
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            button.addAction(UIAction { [weak self] _ in
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                self?.sendShortcut?(item)
-            }, for: .touchUpInside)
-            shortcutRow.addArrangedSubview(button)
-        }
-    }
+    /// The bar is the mode bar now; the pinned shortcuts no longer live here.
+    func setShortcuts(_ items: [RemoteShortcut]) {}
+
+    @objc private func currentMode() {}
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -628,11 +526,9 @@ final class RemoteKeyboardInputBar: UIView {
 /// the insertion point. Nothing typed at the old location may be rewritten there.
 final class RemoteKeyboardInputContext: ObservableObject {
     weak var editor: RemoteTextInputView?
-    weak var hardwareSurface: RemoteTouchSurface?
 
     func remoteFocusWillChange() {
         editor?.finishInputContext()
-        hardwareSurface?.hardwareEditor.finishInputContext()
     }
 }
 
@@ -640,8 +536,6 @@ final class RemoteTextInputView: UITextField, UITextFieldDelegate {
     var applyEdit: ((Int, String) -> Bool)?
     var key: ((UInt) -> Void)?
     private(set) var acceptingInput = true
-    var filterHardwarePresses: ((Set<UIPress>, Bool) -> Set<UIPress>)?
-    var didResignHardwareFocus: (() -> Void)?
     var automaticallyFocus = true
     private var sentText = ""
     private var committedText = ""
@@ -676,31 +570,6 @@ final class RemoteTextInputView: UITextField, UITextFieldDelegate {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil && acceptingInput && automaticallyFocus { becomeFirstResponder() }
-    }
-
-    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        filterHardwarePresses == nil && super.canPerformAction(action, withSender: sender)
-    }
-
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        let remaining = filterHardwarePresses?(presses, true) ?? presses
-        if !remaining.isEmpty { super.pressesBegan(remaining, with: event) }
-    }
-
-    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        let remaining = filterHardwarePresses?(presses, false) ?? presses
-        if !remaining.isEmpty { super.pressesEnded(remaining, with: event) }
-    }
-
-    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        let remaining = filterHardwarePresses?(presses, false) ?? presses
-        if !remaining.isEmpty { super.pressesCancelled(remaining, with: event) }
-    }
-
-    @discardableResult
-    override func resignFirstResponder() -> Bool {
-        if isFirstResponder { didResignHardwareFocus?() }
-        return super.resignFirstResponder()
     }
 
     override func caretRect(for position: UITextPosition) -> CGRect { .zero }
@@ -795,8 +664,6 @@ final class RemoteTextInputView: UITextField, UITextFieldDelegate {
             return false
         }
         sentText = current
-        // Bound the hidden hardware editor's history between remote caret changes.
-        if filterHardwarePresses != nil && marked == nil && current.utf8.count >= 1024 { resetContext() }
         return marked == nil
     }
 

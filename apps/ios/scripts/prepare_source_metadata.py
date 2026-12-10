@@ -12,6 +12,14 @@ from urllib.parse import quote
 REPO = Path(__file__).resolve().parents[3]
 REPOSITORY_URL = "https://github.com/kunkundi/crossdesk"
 MINIRTC_URL = "https://github.com/kunkundi/minirtc"
+# A fork builds its own source, so the recorded links must describe that
+# checkout rather than upstream. The default keeps upstream builds unchanged.
+SOURCE_REPOSITORY = os.environ.get("CROSSDESK_SOURCE_REPOSITORY") or REPOSITORY_URL
+# Release tags that identify a corresponding source. Upstream uses "v" and
+# "ios-v"; this fork publishes Windows and iOS into one release tagged
+# "crossdesk-v", so that prefix is the one an iOS build is normally cut from.
+# "crossdesk-ios-v" is kept because older releases used it.
+RELEASE_TAG_PREFIXES = ("v", "ios-v", "crossdesk-v", "crossdesk-ios-v")
 
 
 def git(*args, root=REPO):
@@ -45,9 +53,9 @@ def source_metadata(require_release=False, tag=None):
             raise ValueError(f"Source tag {tag!r} does not point to the build commit")
     else:
         # 'latest' is a moving alias, never a corresponding-source identifier.
-        versions = sorted(t for t in tags if t.startswith(("v", "ios-v")))
+        versions = sorted(t for t in tags if t.startswith(RELEASE_TAG_PREFIXES))
         tag = versions[0] if versions else None
-    if require_release and (dirty or not tag or not tag.startswith(("v", "ios-v"))):
+    if require_release and (dirty or not tag or not tag.startswith(RELEASE_TAG_PREFIXES)):
         raise ValueError("Release source must be a clean checkout of a version tag, with matching submodules")
     mini_revision = git("rev-parse", "HEAD", root=REPO / "deps/submodules/minirtc")
     lock_path = REPO / "apps/ios/licenses/sources.json"
@@ -55,13 +63,13 @@ def source_metadata(require_release=False, tag=None):
     ref = quote(tag if tag and not dirty else revision, safe="")
     return {
         "schemaVersion": 1,
-        "repositoryURL": REPOSITORY_URL,
+        "repositoryURL": SOURCE_REPOSITORY,
         "revision": revision,
         "tag": tag,
         "isModified": dirty,
-        "sourceURL": f"{REPOSITORY_URL}/tree/{ref}",
-        "buildInstructionsURL": f"{REPOSITORY_URL}/blob/{ref}/apps/ios/README.md",
-        "privacyPolicyURL": f"{REPOSITORY_URL}/blob/{ref}/PRIVACY.md",
+        "sourceURL": f"{SOURCE_REPOSITORY}/tree/{ref}",
+        "buildInstructionsURL": f"{SOURCE_REPOSITORY}/blob/{ref}/apps/ios/README.md",
+        "privacyPolicyURL": f"{SOURCE_REPOSITORY}/blob/{ref}/PRIVACY.md",
         "miniRTCRevision": mini_revision,
         "miniRTCSourceURL": f"{MINIRTC_URL}/tree/{mini_revision}",
         "componentSources": component_sources(lock, mini_revision),

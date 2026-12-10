@@ -12,7 +12,9 @@ import UIKit
 /// on a physical device even though VideoToolbox is producing valid frames.
 struct NativeVideoView: UIViewRepresentable {
     @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject var frames: RemoteVideoFrames
+    let pixelBuffer: CVPixelBuffer?
+    let frameID: UInt64
+    let captureUptime: TimeInterval
     let onFrameSubmitted: (UInt64, TimeInterval) -> Void
     let pictureInPicture: RemotePictureInPicture
 
@@ -26,9 +28,8 @@ struct NativeVideoView: UIViewRepresentable {
         // Background frames go straight from the RTC delegate to the display
         // layer: SwiftUI does not promise view updates while backgrounded.
         guard scenePhase != .background, !pictureInPicture.isPaused else { return }
-        let frame = frames.latest
-        if uiView.display(frame?.pixelBuffer, isActive: true), let frame {
-            onFrameSubmitted(frame.id, frame.captureUptime)
+        if uiView.display(pixelBuffer, isActive: true) {
+            onFrameSubmitted(frameID, captureUptime)
         }
     }
 
@@ -40,83 +41,66 @@ struct NativeVideoView: UIViewRepresentable {
 /// Uses actual live remote video for background playback, including when muted.
 /// Closing/pausing PiP removes that background execution opportunity; it does
 /// not fabricate silent audio or repeatedly request background task time.
-final class RemotePictureInPicture: NSObject, ObservableObject, AVPictureInPictureControllerDelegate,
+final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
                                     AVPictureInPictureSampleBufferPlaybackDelegate {
-    private static let automaticStartKey = "crossdesk.mobile.auto-picture-in-picture"
-    @Published var automaticStartEnabled = UserDefaults.standard.object(forKey: automaticStartKey) as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(automaticStartEnabled, forKey: Self.automaticStartKey)
-            updateController()
-        }
-    }
-
     private var controller: AVPictureInPictureController?
     private var videoView: SampleBufferVideoView?
     private var sessionActive = false
     private var starting = false
     private var paused = false
+    private var userRequested = false
+    private var readinessTimer: Timer?
+    private var startDeadline: DispatchWorkItem?
     var requestFrame: (() -> Void)?
     var restoreInterface: (() -> Bool)?
     var playbackChanged: ((Bool) -> Void)?
+    /// Fired only for a user-requested window, once it is actually on screen.
+    var didStart: (() -> Void)?
+    var didStop: (() -> Void)?
     var failed: (() -> Void)?
 
     var isRendering: Bool {
         sessionActive && !paused && (starting || controller?.isPictureInPictureActive == true)
     }
     var isPaused: Bool { paused && controller?.isPictureInPictureActive == true }
-    /// True while the system window is on screen; the session keeps running so
-    /// backgrounding must not suspend it.
+    /// True while the system window is on screen.
     var isActive: Bool { controller?.isPictureInPictureActive == true }
 
     func attach(_ view: SampleBufferVideoView) {
         guard videoView !== view else { return }
-        removeController()
+        // No controller is created here. PiP only exists once the user asks for
+        // it from the menu, so nothing can open a window while the app goes to
+        // the background. A stale one from a previous view is dropped.
+        teardownController()
         videoView = view
-        updateController()
     }
 
     func beginSession() {
         guard !sessionActive else { return }
         sessionActive = true
-        updateController()
-    }
-
-    private func updateController() {
-        // The inline auto-start flag alone does not unregister full-screen video from PiP.
-        guard automaticStartEnabled, sessionActive else {
-            removeController()
-            return
-        }
-        guard controller == nil, let videoView, AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        paused = false
         // PiP needs an active playback session even when the remote is muted.
         // There is no generated audio: only received desktop audio is played.
-        if !CrossDeskRTCBridge.activatePlaybackAudio() {
-            NSLog("CrossDesk could not activate Picture in Picture audio session")
+        do {
+            let audio = AVAudioSession.sharedInstance()
+            try audio.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+            try audio.setActive(true)
+        } catch {
+            NSLog("CrossDesk could not activate Picture in Picture audio session: %@", error.localizedDescription)
         }
-        let source = AVPictureInPictureController.ContentSource(
-            sampleBufferDisplayLayer: videoView.videoLayer, playbackDelegate: self)
-        let controller = AVPictureInPictureController(contentSource: source)
-        self.controller = controller
-        controller.delegate = self
-        controller.requiresLinearPlayback = true
-        controller.canStartPictureInPictureAutomaticallyFromInline = true
-        controller.invalidatePlaybackState()
-    }
-
-    private func removeController() {
-        let previous = controller
-        controller = nil
-        starting = false
-        paused = false
-        previous?.delegate = nil
-        previous?.canStartPictureInPictureAutomaticallyFromInline = false
-        previous?.stopPictureInPicture()
-        previous?.contentSource = nil
+        controller?.canStartPictureInPictureAutomaticallyFromInline = false
+        controller?.invalidatePlaybackState()
     }
 
     func endSession() {
         sessionActive = false
-        removeController()
+        starting = false
+        paused = false
+        userRequested = false
+        controller?.canStartPictureInPictureAutomaticallyFromInline = false
+        controller?.stopPictureInPicture()
+        controller?.invalidatePlaybackState()
+        teardownController()
         _ = videoView?.display(nil, isActive: false)
     }
 
@@ -125,6 +109,91 @@ final class RemotePictureInPicture: NSObject, ObservableObject, AVPictureInPictu
         if controller?.isPictureInPictureActive == true { controller?.stopPictureInPicture() }
         controller?.invalidatePlaybackState()
         playbackChanged?(true)
+    }
+
+    /// PiP is entered from the session menu. `startPictureInPicture` is a no-op
+    /// unless the system reports it is possible, so the caller can offer the
+    /// menu item unconditionally and let this report whether it took.
+    @discardableResult
+    func start() -> Bool {
+        guard sessionActive, let view = videoView,
+              !(controller?.isPictureInPictureActive ?? false) else { return false }
+        if controller == nil { makeController(for: view) }
+        guard let controller else { return false }
+        userRequested = true
+        starting = true
+        attemptStart()
+        if controller.isPictureInPictureActive { return true }
+        // A controller built for this tap is not ready immediately. Watching
+        // isPictureInPicturePossible alone is not enough: the property can flip
+        // before the observation is installed, which made the first tap do
+        // nothing while the second one worked. Poll it instead.
+        startReadinessTimer()
+        return true
+    }
+
+    private func attemptStart() {
+        guard let controller, userRequested, sessionActive,
+              !controller.isPictureInPictureActive,
+              controller.isPictureInPicturePossible else { return }
+        stopReadinessTimer()
+        controller.startPictureInPicture()
+    }
+
+    private func startReadinessTimer() {
+        stopReadinessTimer()
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.attemptStart()
+            if self.controller?.isPictureInPictureActive == true || !self.userRequested {
+                self.stopReadinessTimer()
+            }
+        }
+        readinessTimer = timer
+        startDeadline?.cancel()
+        let deadline = DispatchWorkItem { [weak self] in
+            guard let self, self.controller?.isPictureInPictureActive != true else { return }
+            self.stopReadinessTimer()
+            self.starting = false
+            self.userRequested = false
+            self.failed?()
+        }
+        startDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: deadline)
+    }
+
+    private func stopReadinessTimer() {
+        readinessTimer?.invalidate()
+        readinessTimer = nil
+        startDeadline?.cancel()
+        startDeadline = nil
+    }
+
+    private func makeController(for view: SampleBufferVideoView) {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        let source = AVPictureInPictureController.ContentSource(
+            sampleBufferDisplayLayer: view.videoLayer, playbackDelegate: self)
+        let controller = AVPictureInPictureController(contentSource: source)
+        controller.delegate = self
+        controller.requiresLinearPlayback = true
+        controller.canStartPictureInPictureAutomaticallyFromInline = false
+        self.controller = controller
+    }
+
+    private func teardownController() {
+        stopReadinessTimer()
+        controller?.delegate = nil
+        if controller?.isPictureInPictureActive == true { controller?.stopPictureInPicture() }
+        controller = nil
+    }
+
+    /// Some iOS versions still promote an active sample-buffer layer to PiP as
+    /// the app backgrounds, even with the automatic flag off. If the user never
+    /// asked for a window, close it rather than leave live-stream chrome over
+    /// the home screen.
+    func enforceManualOnly() {
+        guard !userRequested, controller?.isPictureInPictureActive == true else { return }
+        controller?.stopPictureInPicture()
     }
 
     @discardableResult
@@ -142,14 +211,23 @@ final class RemotePictureInPicture: NSObject, ObservableObject, AVPictureInPictu
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         guard self.controller === controller else { return }
         starting = false
-        if !sessionActive { controller.stopPictureInPicture() }
-        else { requestFrame?() }
+        // The menu item is the only way in. Anything the system opens by itself
+        // is closed here, so leaving the app can never leave a window up.
+        guard sessionActive, userRequested else {
+            stopReadinessTimer()
+            controller.stopPictureInPicture()
+            return
+        }
+        stopReadinessTimer()
+        requestFrame?()
+        didStart?()
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,
                                    failedToStartPictureInPictureWithError error: Error) {
         guard self.controller === controller else { return }
         starting = false
+        stopReadinessTimer()
         NSLog("CrossDesk Picture in Picture could not start: %@", error.localizedDescription)
         failed?()
     }
@@ -158,16 +236,21 @@ final class RemotePictureInPicture: NSObject, ObservableObject, AVPictureInPictu
         guard self.controller === controller else { return }
         starting = false
         paused = false
+        userRequested = false
+        stopReadinessTimer()
         playbackChanged?(true)
+        didStop?()
+        // Drop the controller once the window is gone, so a later backgrounding
+        // cannot revive it.
+        DispatchQueue.main.async { [weak self] in self?.teardownController() }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,
                                    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
-        completion(self.controller === controller && sessionActive && (restoreInterface?() ?? false))
+        completion(sessionActive && (restoreInterface?() ?? false))
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
-        guard self.controller === controller else { return }
         paused = !playing
         playbackChanged?(playing)
         if playing { requestFrame?() }
@@ -175,11 +258,17 @@ final class RemotePictureInPicture: NSObject, ObservableObject, AVPictureInPictu
     }
 
     func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
-        self.controller === controller && sessionActive ? CMTimeRange(start: .zero, duration: .positiveInfinity) : .invalid
+        // An infinite range tells the system this is live, and it then draws the
+        // LIVE badge plus skip controls that cannot mean anything for a desktop.
+        // A finite range drops that chrome in exchange for a progress bar that
+        // cannot seek, which is the trade the user picked.
+        sessionActive
+            ? CMTimeRange(start: .zero, duration: CMTime(seconds: 3600, preferredTimescale: 600))
+            : .invalid
     }
 
     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
-        self.controller !== controller || !sessionActive || paused
+        !sessionActive || paused
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,
