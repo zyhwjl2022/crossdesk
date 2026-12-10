@@ -591,7 +591,7 @@ int main(int argc, char* argv[]) {
   return exit_code;
 #elif defined(_WIN32)
   try {
-    return RunApplication(argc, argv, login_launch);
+    return RunApplication(argc, argv, login_launch, connect_target);
   } catch (const std::exception& error) {
     crossdesk::platform::WindowsRuntimeDaemon::Instance().Shutdown(false);
     std::string message = "CrossDesk could not continue.\n\n";
