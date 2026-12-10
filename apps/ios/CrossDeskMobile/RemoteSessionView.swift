@@ -128,7 +128,9 @@ struct RemoteSessionView: View {
                                         session.remoteCursorVisualOffset,
                                     contentSize: videoRect.size,
                                     viewportScale: viewport.scale,
-                                    shape: visibleCursorShape
+                                    shape: visibleCursorShape,
+                                    bitmap: session.remoteCursorBitmap,
+                                    hotspot: session.remoteCursorHotspot
                                 )
                                 .allowsHitTesting(false)
                             }
@@ -2201,6 +2203,8 @@ private struct RemoteCursorOverlay: View {
     let contentSize: CGSize
     let viewportScale: CGFloat
     let shape: Int
+    let bitmap: UIImage?
+    let hotspot: CGPoint
 
     var body: some View {
         let scale = max(viewportScale, 0.0001)
@@ -2208,10 +2212,19 @@ private struct RemoteCursorOverlay: View {
             contentSize.width
         let y = min(max(normalizedPosition.y + normalizedVisualOffset.y, 0), 1) *
             contentSize.height
-        let offset = RemoteCursorGlyph.hotspotOffset(for: shape)
+        // The host's own picture wins over the drawn stand-in, and carries its
+        // own hotspot so the tip lands on the pointer position.
+        let offset = bitmap.map { _ in CGPoint(x: -hotspot.x, y: -hotspot.y) }
+            ?? RemoteCursorGlyph.hotspotOffset(for: shape)
 
         ZStack(alignment: .topLeading) {
-            RemoteCursorGlyph(shape: shape)
+            Group {
+                if let bitmap {
+                    Image(uiImage: bitmap)
+                } else {
+                    RemoteCursorGlyph(shape: shape)
+                }
+            }
                 // The cursor lives inside the exact same transformed view as
                 // the decoded frame, so its anchor cannot drift from video
                 // because of an independently reconstructed transform. Undo

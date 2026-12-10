@@ -496,6 +496,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private var videoFrame: RemoteVideoFrame?
     @Published private(set) var remoteCursorVisible = true
     @Published private(set) var remoteCursorShape = 0
+    /// The host's own cursor picture; nil means fall back to a system arrow.
+    @Published private(set) var remoteCursorBitmap: UIImage?
+    @Published private(set) var remoteCursorHotspot = CGPoint.zero
     /// Chosen appearance for the whole app, persisted. Default follows the device.
     @Published var appearance: RemoteAppearance = RemoteAppearance(
         rawValue: UserDefaults.standard.string(forKey: "appearance") ?? ""
@@ -579,7 +582,6 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var connectionRecorded = false
     private var shouldCaptureThumbnail = false
     private var activeDisplayName = ""
-    private var remoteCursorSequence: UInt32?
     private var remoteServiceAvailable = false
     private var videoWasBackgrounded = false
     private var videoRecoveryTask: Task<Void, Never>?
@@ -1631,7 +1633,6 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         remoteCursorPositionRevision &+= 1
         remoteCursorVisualOffset = .zero
         hasRemoteCursorState = false
-        remoteCursorSequence = nil
     }
 
     private func stopMicrophone() {
@@ -2104,24 +2105,18 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge,
-                   didReceiveCursorVisible visible: Bool,
-                   shape: Int,
+                   didReceiveCursorShape shape: Int,
+                   bitmap: UIImage?,
+                   hotspot: CGPoint,
                    positionUpdate: Bool,
                    positionValid: Bool,
                    x: Float,
                    y: Float,
                    visualOffsetX: Float,
                    visualOffsetY: Float,
-                   display displayIndex: Int,
-                   sequence: UInt32) {
-        if let previous = remoteCursorSequence,
-           sequence != 0,
-           Int32(bitPattern: sequence &- previous) <= 0 {
-            return
-        }
-
-        remoteCursorSequence = sequence
-        remoteCursorVisible = visible
+                   display displayIndex: Int) {
+        remoteCursorBitmap = bitmap
+        remoteCursorHotspot = hotspot
         remoteCursorShape = min(max(shape, 0), 28)
         remoteCursorVisualOffset = CGPoint(x: CGFloat(visualOffsetX),
                                            y: CGFloat(visualOffsetY))
