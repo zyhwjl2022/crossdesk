@@ -210,6 +210,7 @@ export global UiStrings {
     in-out property <string> audio-settings: "Audio";
     in-out property <string> microphone-output-device: "Microphone output device";
     in-out property <string> microphone-device-auto: "Auto-detect a virtual cable";
+    in-out property <string> microphone-default-enabled: "Enable the microphone by default";
     in-out property <string> microphone-device-hint: "Playback device on this host that receives the controller's microphone. Needs a virtual audio cable (VB-CABLE, NetEase virtual audio device, ...).";
     in-out property <string> license: "Licensed under GNU GPL v3.";
     in-out property <string> signal-connected: "Signal server connected";
@@ -925,6 +926,8 @@ export component MainWindow inherits Window {
     in-out property <int> slint-backend-index: 0;
     in-out property <int> codec-index: 0;
     in-out property <int> microphone-device-index: 0;
+    // Start forwarding the microphone as soon as a session connects.
+    in-out property <bool> microphone-default-enabled: false;
     in property <[string]> microphone-device-options;
     in-out property <int> network-mode-index: 2;
     out property <bool> ip-direct-enabled-draft: root.network-mode-index != 0;
@@ -3541,7 +3544,7 @@ export component MainWindow inherits Window {
                             }
                         }
                         SettingsGroup {
-                            title: UiStrings.audio-settings; rows: 1;
+                            title: UiStrings.audio-settings; rows: 2;
                             SettingsRow {
                                 label: UiStrings.microphone-output-device;
                                 enabled: root.microphone-device-options.length > 0;
@@ -3551,6 +3554,10 @@ export component MainWindow inherits Window {
                                     model: root.microphone-device-options;
                                     current-index <=> root.microphone-device-index;
                                 }
+                            }
+                            SettingsToggleRow {
+                                label: UiStrings.microphone-default-enabled; divider: false;
+                                checked <=> root.microphone-default-enabled;
                             }
                         }
                         if root.swap-macos-ctrl-cmd-available: SettingsGroup {

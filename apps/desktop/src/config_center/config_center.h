@@ -80,6 +80,10 @@ class ConfigCenter {
     return microphone_playback_device_;
   }
   int SetMicrophonePlaybackDevice(const std::string& device);
+  // Whether a new session starts forwarding the microphone without the user
+  // having to press the microphone button first.
+  bool IsMicrophoneDefaultEnabled() const { return microphone_default_enabled_.load(); }
+  int SetMicrophoneDefaultEnabled(bool enabled);
   int SetVideoEncodeFormat(VIDEO_ENCODE_FORMAT video_encode_format);
   int SetTurnMode(TURN_MODE turn_mode);
   int SetForceRelay(bool force_relay);
@@ -227,6 +231,7 @@ class ConfigCenter {
   std::atomic<bool> ip_direct_only_{false};
   std::atomic<bool> desktop_realtime_rate_control_{true};
   std::string microphone_playback_device_;
+  std::atomic<bool> microphone_default_enabled_{false};
   VIDEO_ENCODE_FORMAT video_encode_format_ = VIDEO_ENCODE_FORMAT::H265;
   TURN_MODE turn_mode_ = TURN_MODE::AUTO_UDP_TCP;
   static constexpr int kDefaultDirectStartBitrateBps = 2'500'000;

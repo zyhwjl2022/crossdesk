@@ -217,6 +217,8 @@ inline int ApplyMainWindowStrings(
       Text(localization::microphone_output_device[language]));
   strings.set_microphone_device_auto(Text(localization::microphone_device_auto[language]));
   strings.set_microphone_device_hint(Text(localization::microphone_device_hint[language]));
+  strings.set_microphone_default_enabled(
+      Text(localization::microphone_default_enabled[language]));
 #if defined(_WIN32) || defined(__APPLE__)
   strings.set_privacy_mode(Text(localization::Literal("隐私屏模式", language)));
   std::vector<slint::SharedString> privacy_modes;

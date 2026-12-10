@@ -1119,6 +1119,7 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"microphone_output_device", "麦克风输出设备"},
   {"microphone_device_auto", "自动识别虚拟声卡"},
   {"microphone_device_hint", "被控端用来接收本机麦克风的播放设备，需要虚拟声卡（VB-CABLE、网易虚拟音频设备等）。"},
+  {"microphone_default_enabled", "默认打开麦克风"},
   {"remote_hevc_timeout", "远端 H.265 硬件编码超时。请在被控端切换为 AV1 后重新连接。"},
   {"sponsorship_title", "赞助支持"},
   {"sponsor_via_afdian", "爱发电"},
@@ -1775,6 +1776,7 @@ inline constexpr const char* kSlintLiterals[] = {
   X(microphone_output_device) \
   X(microphone_device_auto) \
   X(microphone_device_hint) \
+  X(microphone_default_enabled) \
   X(remote_hevc_timeout) \
   X(sponsorship_title) \
   X(sponsor_via_afdian) \

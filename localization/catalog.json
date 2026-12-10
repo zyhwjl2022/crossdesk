@@ -15708,6 +15708,20 @@
       "tr": "Mikrofon çıkış aygıtı",
       "he": "התקן פלט מיקרופון"
     },
+    "默认打开麦克风": {
+      "zh-Hans": "默认打开麦克风",
+      "en": "Enable the microphone by default",
+      "ru": "Включать микрофон по умолчанию",
+      "zh-Hant": "預設開啟麥克風",
+      "ja": "マイクを既定で有効にする",
+      "ko": "기본으로 마이크 켜기",
+      "de": "Mikrofon standardmäßig aktivieren",
+      "fr": "Activer le microphone par défaut",
+      "es": "Activar el micrófono de forma predeterminada",
+      "pt-BR": "Ativar o microfone por padrão",
+      "tr": "Mikrofonu varsayılan olarak aç",
+      "he": "הפעלת המיקרופון כברירת מחדל"
+    },
     "自动识别虚拟声卡": {
       "zh-Hans": "自动识别虚拟声卡",
       "en": "Auto-detect a virtual cable",
@@ -17820,6 +17834,7 @@
     "microphone_output_device": "麦克风输出设备",
     "microphone_device_auto": "自动识别虚拟声卡",
     "microphone_device_hint": "被控端用来接收本机麦克风的播放设备，需要虚拟声卡（VB-CABLE、网易虚拟音频设备等）。",
+    "microphone_default_enabled": "默认打开麦克风",
     "remote_hevc_timeout": "远端 H.265 硬件编码超时。请在被控端切换为 AV1 后重新连接。",
     "sponsorship_title": "赞助支持",
     "sponsor_via_afdian": "爱发电",

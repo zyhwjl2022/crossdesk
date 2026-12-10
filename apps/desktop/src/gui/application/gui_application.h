@@ -118,6 +118,9 @@ private:
   bool FlushGameMouseMotion(StreamView& view);
   void ReleaseControl(bool preserve_local_ui = false);
   void SyncAudioPlayback();
+  // Starts microphone forwarding for a session the user has not touched yet when
+  // the default-on preference is set.
+  void AutoStartMicrophone();
   void SaveGalleryWindowState();
   void SyncAnnouncements();
   void SyncConnectionDialog();

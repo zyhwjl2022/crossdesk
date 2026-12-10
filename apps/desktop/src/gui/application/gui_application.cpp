@@ -2291,6 +2291,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_use_remote_cursor(config_center_->UseRemoteCursor());
   main->set_pause_video_when_minimized(config_center_->IsPauseVideoWhenMinimized());
   SyncMicrophoneDeviceOptions(gallery_window);
+  main->set_microphone_default_enabled(config_center_->IsMicrophoneDefaultEnabled());
   main->set_mute_local_audio_available(SpeakerCapturer::SupportsMutedOutput());
   main->set_mute_local_audio(config_center_->IsMuteLocalAudio());
   main->set_privacy_on_connect_enabled(
@@ -3658,6 +3659,7 @@ void GuiApplication::Tick() {
   TickLan();
   TickControllerTrust();
   TickMicrophone();
+  AutoStartMicrophone();
   auto& lan_dialog = ui_->Window(ui_->wall->get_lan_open());
   if (LanAvailable()) {
     const auto address = lan_->identity().settings().value("address", "");
@@ -7392,6 +7394,12 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
           localization::Literal("保存失败，请重试", localization_language_index_)));
       return false;
     }
+    if (config_center_->SetMicrophoneDefaultEnabled(
+            main->get_microphone_default_enabled()) != 0) {
+      main->set_settings_save_error(UiText(
+          localization::Literal("保存失败，请重试", localization_language_index_)));
+      return false;
+    }
   }
   try {
     const bool listen_all = main->get_lan_listen_all_draft();
@@ -8387,6 +8395,26 @@ void GuiApplication::PollDiagnosticExport() {
 
 bool GuiApplication::OpenUrl(const std::string& url) {
   return SDL_OpenURL(url.c_str());
+}
+
+void GuiApplication::AutoStartMicrophone() {
+  if (!ui_ || !config_center_ || !config_center_->IsMicrophoneDefaultEnabled()) return;
+  // There is one capture device: never start a second stream while one forwards.
+  if (microphone_target_) return;
+  for (auto& [id, view] : ui_->streams) {
+    const auto& session = view.session;
+    if (!session || session->microphone_auto_start_attempted_.load()) continue;
+    if (session->closing_ || session->view_only_ || !session->stream_window_open_ ||
+        !session->microphone_supported_ ||
+        session->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+      continue;
+    // Claim the session before switching on: a remote that is busy or has no
+    // device must not be asked again on every tick.
+    session->microphone_auto_start_attempted_ = true;
+    LOG_INFO("Microphone default-on: forwarding audio for {}", id);
+    ToggleMicrophone(session);
+    return;
+  }
 }
 
 void GuiApplication::SyncAudioPlayback() {
