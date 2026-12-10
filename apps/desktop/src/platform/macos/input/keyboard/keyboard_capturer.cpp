@@ -376,6 +376,12 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
 
     CGEventFlags flags =
         ToCGEventFlags(injected_modifier_state_.Update(key_code, is_down));
+    // A physical keyboard carries the device-dependent left/right modifier
+    // bits on every event. Consumers that resolve the physical side of a
+    // modifier chord (the Doubao IME dictation shortcut is one) ignore posted
+    // events that only carry the device-independent mask, so remote Option+
+    // Command never woke dictation even though key testers saw both keys.
+    flags |= static_cast<CGEventFlags>(injected_modifier_state_.device_flags());
     if (caps_locked) {
       flags |= kCGEventFlagMaskAlphaShift;
     }

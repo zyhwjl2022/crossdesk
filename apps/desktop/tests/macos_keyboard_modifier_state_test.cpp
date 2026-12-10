@@ -54,5 +54,48 @@ int main() {
                     crossdesk::kMacInjectedModifierCommand);
   ok &= ExpectEqual("left command up clears all", state.Update(0x5B, false), 0);
 
+  // Device-dependent side bits must follow the same left/right state so posted
+  // modifier events look like hardware to consumers that resolve the side.
+  ok &= ExpectEqual("no device bits initially", state.device_flags(), 0);
+  ok &= ExpectEqual("left shift device bit", state.Update(0xA0, true),
+                    crossdesk::kMacInjectedModifierShift);
+  ok &= ExpectEqual("left shift device bits", state.device_flags(),
+                    crossdesk::kMacDeviceLeftShift);
+  ok &= ExpectEqual("right shift adds right bit", state.Update(0xA1, true),
+                    crossdesk::kMacInjectedModifierShift);
+  ok &= ExpectEqual("both shift device bits", state.device_flags(),
+                    crossdesk::kMacDeviceLeftShift |
+                        crossdesk::kMacDeviceRightShift);
+  state.Update(0xA0, false);
+  state.Update(0xA1, false);
+  ok &= ExpectEqual("shift device bits cleared", state.device_flags(), 0);
+
+  ok &= ExpectEqual("right option device bits", state.Update(0xA5, true),
+                    crossdesk::kMacInjectedModifierOption);
+  ok &= ExpectEqual("right option device flag", state.device_flags(),
+                    crossdesk::kMacDeviceRightOption);
+  ok &= ExpectEqual("left command beside right option",
+                    state.Update(0x5B, true),
+                    crossdesk::kMacInjectedModifierOption |
+                        crossdesk::kMacInjectedModifierCommand);
+  ok &= ExpectEqual("option+command device flags", state.device_flags(),
+                    crossdesk::kMacDeviceRightOption |
+                        crossdesk::kMacDeviceLeftCommand);
+  state.Update(0xA5, false);
+  state.Update(0x5B, false);
+
+  ok &= ExpectEqual("generic control maps to left", state.Update(0x11, true),
+                    crossdesk::kMacInjectedModifierControl);
+  ok &= ExpectEqual("generic control device flag", state.device_flags(),
+                    crossdesk::kMacDeviceLeftControl);
+  ok &= ExpectEqual("right control device flag", state.Update(0xA3, true),
+                    crossdesk::kMacInjectedModifierControl);
+  ok &= ExpectEqual("both control device flags", state.device_flags(),
+                    crossdesk::kMacDeviceLeftControl |
+                        crossdesk::kMacDeviceRightControl);
+  state.Update(0x11, false);
+  state.Update(0xA3, false);
+  ok &= ExpectEqual("control device flags cleared", state.device_flags(), 0);
+
   return ok ? 0 : 1;
 }

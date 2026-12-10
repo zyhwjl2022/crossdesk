@@ -16,6 +16,21 @@ inline constexpr uint32_t kMacInjectedModifierControl = 1u << 1;
 inline constexpr uint32_t kMacInjectedModifierOption = 1u << 2;
 inline constexpr uint32_t kMacInjectedModifierCommand = 1u << 3;
 
+// Device-dependent left/right modifier bits (IOKit NX_DEVICE*KEYMASK). macOS
+// only synthesizes these for real hardware; a posted flags-changed event that
+// omits them still shows the device-independent mask, but consumers that
+// resolve the physical side reject the chord. Doubao IME's Option+Command
+// dictation shortcut is one such consumer: it matched UU Remote's injected
+// events (which carry these bits) and ignored ours (which did not).
+inline constexpr uint32_t kMacDeviceLeftControl = 0x00000001;
+inline constexpr uint32_t kMacDeviceLeftShift = 0x00000002;
+inline constexpr uint32_t kMacDeviceRightShift = 0x00000004;
+inline constexpr uint32_t kMacDeviceLeftCommand = 0x00000008;
+inline constexpr uint32_t kMacDeviceRightCommand = 0x00000010;
+inline constexpr uint32_t kMacDeviceLeftOption = 0x00000020;
+inline constexpr uint32_t kMacDeviceRightOption = 0x00000040;
+inline constexpr uint32_t kMacDeviceRightControl = 0x00002000;
+
 class MacKeyboardModifierState {
  public:
   uint32_t Update(int key_code, bool is_down) {
@@ -40,6 +55,22 @@ class MacKeyboardModifierState {
     if (left_command_down_ || right_command_down_) {
       result |= kMacInjectedModifierCommand;
     }
+    return result;
+  }
+
+  // Device-dependent bits for every modifier currently held, mirroring what a
+  // real keyboard puts in a flags-changed event. Generic virtual keys map to
+  // the left side, matching MutableStateForVk below.
+  uint32_t device_flags() const {
+    uint32_t result = 0;
+    if (left_shift_down_) result |= kMacDeviceLeftShift;
+    if (right_shift_down_) result |= kMacDeviceRightShift;
+    if (left_control_down_) result |= kMacDeviceLeftControl;
+    if (right_control_down_) result |= kMacDeviceRightControl;
+    if (left_option_down_) result |= kMacDeviceLeftOption;
+    if (right_option_down_) result |= kMacDeviceRightOption;
+    if (left_command_down_) result |= kMacDeviceLeftCommand;
+    if (right_command_down_) result |= kMacDeviceRightCommand;
     return result;
   }
 
