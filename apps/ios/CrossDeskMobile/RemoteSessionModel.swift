@@ -348,10 +348,9 @@ private final class RemoteAudioPlayer {
     private func startIfNeeded() {
         guard enabled, !engine.isRunning else { return }
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .moviePlayback,
-                                    options: [.mixWithOthers])
-            try session.setActive(true)
+            // The bridge keeps the session in play-and-record while the
+            // microphone is forwarding; setting playback here would cut it off.
+            guard CrossDeskRTCBridge.activatePlaybackAudio() else { return }
             try engine.start()
             player.play()
         } catch {
@@ -475,6 +474,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var identityStorageWarning: String?
     @Published private(set) var isConnecting = false
     @Published private(set) var isConnected = false
+    @Published private(set) var supportsMicrophone = false
+    @Published private(set) var microphoneRequest: UInt32 = 0
+    @Published private(set) var microphoneSharing = false
+    private var nextMicrophoneRequest: UInt32 = 0
     @Published private(set) var sessionVisible = false
     /// True while a Picture in Picture window is up. The session view must stay
     /// in the tree then, or its display layer detaches and the window goes black.
@@ -692,6 +695,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func applicationDidEnterBackground() {
         appIsActive = false
+        stopMicrophone()
         appUpdates.setEnabled(false)
         privacyNotice.didEnterBackground()
         suspendVideoForBackground()
@@ -1158,6 +1162,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetRemoteHostInfo() {
+        stopMicrophone()
+        supportsMicrophone = false
         remoteServiceAvailable = false
         remoteVersionCheckTask?.cancel()
         remoteVersionCheckTask = nil
@@ -1628,6 +1634,42 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         remoteCursorSequence = nil
     }
 
+    private func stopMicrophone() {
+        guard microphoneRequest != 0 else { return }
+        microphoneRequest = 0
+        microphoneSharing = false
+        bridge.setMicrophoneRequest(0, windows: false)
+    }
+
+    func toggleMicrophone() {
+        if microphoneRequest != 0 { stopMicrophone(); return }
+        // The microphone needs an active session and a host that accepts it.
+        guard appIsActive, hasNetworkConsent, isConnected, supportsMicrophone else { return }
+        nextMicrophoneRequest = nextMicrophoneRequest == .max ? 1 : nextMicrophoneRequest + 1
+        let request = nextMicrophoneRequest
+        microphoneRequest = request
+        controlStatus = ""
+        AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+            DispatchQueue.main.async {
+                guard let self, self.microphoneRequest == request else { return }
+                if granted {
+                    self.bridge.setMicrophoneRequest(request, windows: self.remotePlatform == .windows)
+                } else {
+                    self.stopMicrophone()
+                    self.controlStatus = NSLocalizedString("无法使用本机麦克风。请检查默认输入设备和麦克风权限。", comment: "")
+                }
+            }
+        }
+    }
+
+    func rtcBridge(_ bridge: CrossDeskRTCBridge, microphoneRequest request: UInt32,
+                   sharing: Bool, error: String) {
+        guard request == microphoneRequest else { return }
+        microphoneSharing = sharing
+        if !sharing { microphoneRequest = 0 }
+        if !error.isEmpty { controlStatus = NSLocalizedString(error, comment: "") }
+    }
+
     func toggleAudio() {
         audioEnabled.toggle()
         audioPlayer.setEnabled(audioEnabled)
@@ -2029,7 +2071,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                    displayNames remoteDisplayNames: [String],
                    displaySizes remoteDisplaySizes: [NSValue],
                    supportsVideoSettings: Bool, supportsHighFrameRate: Bool,
-                   supportsTextInput: Bool, supportsRelativeMouse: Bool, supportsNativeTouch: Bool) {
+                   supportsTextInput: Bool, supportsRelativeMouse: Bool, supportsNativeTouch: Bool,
+                   supportsMicrophone: Bool) {
+        self.supportsMicrophone = supportsMicrophone
+        if !supportsMicrophone { stopMicrophone() }
         self.supportsNativeTouch = supportsNativeTouch
         self.supportsRelativeMouse = supportsRelativeMouse
         self.supportsTextInput = supportsTextInput

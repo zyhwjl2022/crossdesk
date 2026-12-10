@@ -81,12 +81,10 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         paused = false
         // PiP needs an active playback session even when the remote is muted.
         // There is no generated audio: only received desktop audio is played.
-        do {
-            let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
-            try audio.setActive(true)
-        } catch {
-            NSLog("CrossDesk could not activate Picture in Picture audio session: %@", error.localizedDescription)
+        // Keep the session in play-and-record when the microphone is forwarding;
+        // setting playback here would cut the capture off.
+        if !CrossDeskRTCBridge.activatePlaybackAudio() {
+            NSLog("CrossDesk could not activate Picture in Picture audio session")
         }
         controller?.canStartPictureInPictureAutomaticallyFromInline = false
         controller?.invalidatePlaybackState()
