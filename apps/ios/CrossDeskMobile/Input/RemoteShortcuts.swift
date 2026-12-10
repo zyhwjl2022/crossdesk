@@ -16,7 +16,7 @@ struct RemoteShortcut: Codable, Identifiable, Equatable {
         (modifiers.map { Self.modifierName($0, platform: platform) } +
          [Self.keyName(key, platform: platform)]).joined(separator: " + ")
     }
-    static let platforms = ["windows", "macos", "linux", "android"]
+    static let platforms = ["windows", "macos", "linux"]
     static let modifierKeys: [UInt] = [17, 16, 18, 91]
     static let keys: [UInt] = Array(65...90) + Array(48...57) + Array(112...123) +
         [27, 9, 13, 32, 8, 46, 45, 36, 35, 33, 34, 37, 38, 39, 40]
@@ -56,7 +56,6 @@ struct RemoteShortcut: Codable, Identifiable, Equatable {
         case "windows": return "Windows"
         case "macos": return "macOS"
         case "linux": return "Linux"
-        case "android": return "Android"
         default: return NSLocalizedString("未知", comment: "")
         }
     }
@@ -89,9 +88,7 @@ final class RemoteShortcutStore: ObservableObject {
             RemoteShortcut(id: id, name: name, platform: platform, group: group, key: key, modifiers: modifiers)
         }
         var result: [RemoteShortcut] = []
-        // The clipboard/editing presets are desktop chords; Android has no such
-        // keys, so it only gets the generic key group and user shortcuts.
-        if RemoteShortcut.platforms.contains(platform) && platform != "android" {
+        if RemoteShortcut.platforms.contains(platform) {
             let primary: UInt = platform == "macos" ? 91 : 17
             let names = ["复制", "粘贴", "剪切", "全选", "撤销", "保存"]
             let ids = ["copy", "paste", "cut", "all", "undo", "save"]

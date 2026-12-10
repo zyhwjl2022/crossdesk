@@ -20,7 +20,9 @@ bool IsVirtualCable(std::string_view name) {
 #if defined(__APPLE__)
   return name == "CrossDesk Microphone";
 #elif defined(_WIN32)
-  return name == "CABLE Input (VB-Audio Virtual Cable)" || name == "CABLE Input";
+  // Windows can localize or rename the speaker pin (e.g. 扬声器). The
+  // standard driver keeps its adapter name distinct from A+B, C+D and Hi-Fi.
+  return name.ends_with(" (VB-Audio Virtual Cable)") || name == "CABLE Input";
 #else
   return false;
 #endif
@@ -38,8 +40,23 @@ SDL_AudioDeviceID FindPlaybackDevice(const std::string& preferred) {
   for (int i = 0; i < count; ++i) {
     const char* name = SDL_GetAudioDeviceName(devices[i]);
     if (!name) continue;
-    const bool hit = preferred.empty() ? IsVirtualCable(name) : preferred == name;
-    if (hit) {
+    // An explicitly chosen device wins over any heuristic: the user picked it
+    // from the list, so a mismatch must fail rather than fall back.
+    if (!preferred.empty()) {
+      if (preferred == name) {
+        match = devices[i];
+        break;
+      }
+      continue;
+    }
+    if (IsVirtualCable(name)) {
+#ifdef _WIN32
+      // Prefer the main playback pin; Pack46 also exposes a 16-channel line.
+      if (std::string_view(name).starts_with("CABLE In 16")) {
+        if (!match) match = devices[i];
+        continue;
+      }
+#endif
       match = devices[i];
       break;
     }
@@ -49,6 +66,10 @@ SDL_AudioDeviceID FindPlaybackDevice(const std::string& preferred) {
 }
 
 }  // namespace
+#endif
+
+#ifdef _WIN32
+bool VirtualMicrophone::HasCableEndpoint() { return FindPlaybackDevice({}) != 0; }
 #endif
 
 VirtualMicrophone::VirtualMicrophone() = default;

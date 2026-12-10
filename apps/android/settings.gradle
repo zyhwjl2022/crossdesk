@@ -1,7 +1,10 @@
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { google(); mavenCentral() }
+    // Maven Central rate-limits shared CI runner IPs (HTTP 429). The plugin
+    // portal also mirrors the few jars this project needs from it, so put it
+    // after the primary sources as a fallback rather than a replacement.
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
 }
 rootProject.name = 'CrossDeskAndroid'
 include ':app'

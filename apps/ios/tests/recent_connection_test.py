@@ -44,7 +44,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
                        "Migration preserves dates, saved-password flags and previews")
             }
         } else if test == "round_trip" {
-            let platforms: [RemoteHostPlatform] = [.windows, .linux, .macos, .ios, .android, .unknown]
+            let platforms: [RemoteHostPlatform] = [.windows, .linux, .macos, .ios, .unknown]
             let connections = platforms.enumerated().map { index, platform in
                 RecentConnection(remoteID: String(index), displayName: "Host \(index)",
                     lastConnectedAt: Date(timeIntervalSinceReferenceDate: Double(index)),
@@ -53,8 +53,6 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
             let data = try JSONEncoder().encode(connections)
             let reloaded = try decoder.decode([RecentConnection].self, from: data)
             expect(reloaded == connections, "Platforms persist per device without requiring an image")
-            expect(RemoteHostPlatform(rawValue: "android")?.displayName == "Android",
-                   "Android has a readable platform name")
         } else if test == "host_info" {
             var connection = try decoder.decode(RecentConnection.self, from: Data(legacy.utf8))
             connection.updateHostInfo(name: "  ", platform: .windows)

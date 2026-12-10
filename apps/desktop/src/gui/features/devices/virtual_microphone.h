@@ -24,6 +24,11 @@ class VirtualMicrophone {
   VirtualMicrophone();
   ~VirtualMicrophone();
 
+#ifdef _WIN32
+  // Whether any known virtual cable playback endpoint exists, so the host can
+  // tell "no cable installed" apart from "the chosen cable is missing".
+  static bool HasCableEndpoint();
+#endif
   // An empty preferred name keeps the legacy behaviour: pick a known virtual
   // cable automatically. A non-empty name must match exactly, because writing
   // into some other device would play the controller's voice out of the host's
