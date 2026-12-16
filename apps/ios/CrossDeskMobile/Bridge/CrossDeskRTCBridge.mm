@@ -1449,9 +1449,7 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   MiniRtcParams params = MakeParams(*_state, _state->identity_with_password,
                              &_state->identity_context);
   NSString *cache = MobileCacheDirectory();
-  _state->identity_peer = crossdesk::mobile_controller::CreateIdPeer(
-      params, _state->signaling_proxy, _state->proxy_remote_session, cache.fileSystemRepresentation);
-  MiniRtcSetDiagnosticDirectory(_state->identity_peer, CrossDeskRTCBridge.diagnosticDirectory.fileSystemRepresentation);
+  _state->identity_peer = MiniRtcCreatePeer(&params);
   MiniRtcSetAnnouncementCacheDirectory(_state->identity_peer,
       [cache stringByAppendingPathComponent:@"AnnouncementCatalog"].fileSystemRepresentation);
   if (!_state->identity_peer || MiniRtcInit(_state->identity_peer) != 0) {
@@ -1475,11 +1473,8 @@ MiniRtcParams MakeParams(const RTCState &state, const std::string &user_id,
   _state->controller_login = "C-" + _state->identity_base;
   MiniRtcParams params = MakeParams(*_state, _state->controller_login,
                              &_state->controller_context);
-  _state->controller_peer = MiniRtcCreatePeer(&params);
   if (!direct && _state->force_relay) params.turn_mode = MiniRtcTurnForceUdpTcp;
-  _state->controller_peer = direct ? MiniRtcCreatePeer(&params) : crossdesk::mobile_controller::CreateIdPeer(
-      params, _state->signaling_proxy, _state->proxy_remote_session, MobileCacheDirectory().fileSystemRepresentation);
-  MiniRtcSetDiagnosticDirectory(_state->controller_peer, CrossDeskRTCBridge.diagnosticDirectory.fileSystemRepresentation);
+  _state->controller_peer = MiniRtcCreatePeer(&params);
   if (!_state->controller_peer) {
     _activeControllerGeneration.store(0);
     [self handleConnectionState:CrossDeskConnectionStateFailed
