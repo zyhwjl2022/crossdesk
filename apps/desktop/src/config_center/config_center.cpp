@@ -1344,6 +1344,8 @@ int ConfigCenter::SetNetworkStatusPinned(bool pinned) {
 
 bool ConfigCenter::IsNetworkStatusPinned() const {
   return network_status_pinned_.load();
+}
+
 #ifdef _WIN32
 int ConfigCenter::SetGlobalKeyboardHook(bool enabled) {
   if (IsGlobalKeyboardHookEnabled() == enabled) return 0;

@@ -327,9 +327,8 @@ class ConfigCenter {
   std::atomic<bool> pause_video_when_minimized_{true};
   std::atomic<bool> use_remote_cursor_{true};
   std::atomic<bool> clipboard_sync_enabled_{true};
-  std::atomic<bool> swap_macos_ctrl_cmd_{false};
-  std::atomic<bool> network_status_pinned_{false};
   std::atomic<bool> swap_macos_ctrl_cmd_{true};
+  std::atomic<bool> network_status_pinned_{false};
 #ifdef _WIN32
   std::atomic<bool> global_keyboard_hook_{true};
 #endif
