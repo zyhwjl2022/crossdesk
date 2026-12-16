@@ -881,7 +881,7 @@ int HostPeer::Start() {
   params.av1_encoding = false;
   params.turn_mode = MiniRtcTurnAutoUdpTcp;
   params.enable_srtp = true;
-  params.video_content_type = MiniRtcVideoContentType::ScreenContent;
+  params.video_content_type = MiniRtcVideoContentTypeScreenContent;
   params.video_quality = MiniRtcVideoQualityMedium;
   params.video_frame_rate = kDefaultFps;
   params.video_degradation_preference =
