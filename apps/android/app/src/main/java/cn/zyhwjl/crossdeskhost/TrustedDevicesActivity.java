@@ -30,7 +30,7 @@ public final class TrustedDevicesActivity extends Activity {
         ui = new MobileUi(this);
         trust = new HostTrust(this);
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(MobileUi.BACKGROUND);
+        root.setBackgroundColor(ui.background);
         LinearLayout page = ui.pageColumn(720);
         page.setPadding(dp(20), dp(8), dp(20), dp(36));
 
@@ -134,7 +134,7 @@ public final class TrustedDevicesActivity extends Activity {
         text.addView(detail);
         row.addView(text, textParams);
         TextView remove = ui.text("移除", 14, true);
-        remove.setTextColor(MobileUi.RED);
+        remove.setTextColor(ui.red);
         remove.setGravity(Gravity.CENTER);
         remove.setPadding(dp(12), 0, dp(6), 0);
         remove.setOnClickListener(v -> {

@@ -479,7 +479,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         connection.addView(hostHeading);
         java.util.List<HostRecords.Record> hostList=new HostRecords(this).list();
         if(hostList.isEmpty()){
-            TextView emptyHost=text("还没有控制端连接过本机",13,false);emptyHost.setTextColor(SECONDARY);emptyHost.setPadding(0,dp(6),0,dp(2));connection.addView(emptyHost);
+            TextView emptyHost=text("还没有控制端连接过本机",13,false);emptyHost.setTextColor(ui.secondary);emptyHost.setPadding(0,dp(6),0,dp(2));connection.addView(emptyHost);
         }else{
             int shown=0;
             for(HostRecords.Record record:hostList){
@@ -489,7 +489,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 TextView hostName=text(label,14,true);hostName.setSingleLine(true);hostName.setEllipsize(TextUtils.TruncateAt.END);
                 hostRow.addView(hostName,new LinearLayout.LayoutParams(0,-2,1));
                 TextView hostTime=text(android.text.format.DateUtils.getRelativeTimeSpanString(record.lastConnectedAt).toString(),11,false);
-                hostTime.setTextColor(SECONDARY);hostRow.addView(hostTime);
+                hostTime.setTextColor(ui.secondary);hostRow.addView(hostTime);
                 connection.addView(hostRow);
             }
         }

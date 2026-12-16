@@ -58,7 +58,7 @@ public final class HostActivity extends Activity {
         ui = new MobileUi(this);
         trust = new HostTrust(this);
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(MobileUi.BACKGROUND);
+        root.setBackgroundColor(ui.background);
         LinearLayout page = ui.pageColumn(720);
         page.setPadding(dp(20), dp(8), dp(20), dp(36));
 
@@ -147,7 +147,7 @@ public final class HostActivity extends Activity {
         start = ui.primary("开启被控", () -> HostService.start(this));
         page.addView(start, ui.size(-1, 50));
 
-        stop = ui.action("停止被控", MobileUi.RED, () -> HostService.stop(this));
+        stop = ui.action("停止被控", ui.red, () -> HostService.stop(this));
         stop.setBackground(ui.background(Color.WHITE, 12));
         stop.setVisibility(View.GONE);
         LinearLayout.LayoutParams stopParams = ui.size(-1, 50);
