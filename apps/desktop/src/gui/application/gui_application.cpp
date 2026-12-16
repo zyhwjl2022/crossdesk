@@ -2501,6 +2501,8 @@ void GuiApplication::SyncMicrophoneDeviceOptions(bool gallery_window) {
   window->set_microphone_device_index(selected);
   window->set_microphone_device_options(
       std::make_shared<slint::VectorModel<slint::SharedString>>(options));
+}
+
 void GuiApplication::ApplyWindowThemes() {
   const auto preference = config_center_->GetThemePreference();
 #if defined(__APPLE__)
@@ -3270,15 +3272,6 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_export_diagnostic_logs([this] { ExportDiagnosticLogs(); });
   main->on_export_diagnostic_logs([this, gallery_window] { ExportDiagnosticLogs(gallery_window); });
-  main->on_open_afdian_sponsor([this] {
-    OpenUrl("https://afdian.com/a/kunkundi");
-  });
-  main->on_open_github_sponsor([this] {
-    OpenUrl("https://github.com/sponsors/kunkundi");
-  });
-  main->on_open_kofi_sponsor([this] {
-    OpenUrl("https://ko-fi.com/kunkundi");
-  });
   main->on_dismiss_release_welcome([this] {
     ui_->main->set_release_welcome_open(false);
     // Retry if the initial write failed while the dialog was on screen.
