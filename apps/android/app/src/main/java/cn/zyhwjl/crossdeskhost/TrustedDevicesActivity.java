@@ -41,7 +41,7 @@ public final class TrustedDevicesActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         toolbar.addView(title, new LinearLayout.LayoutParams(0, -1, 1));
         TextView add = ui.text("添加", 16, true);
-        add.setTextColor(MobileUi.BLUE);
+        add.setTextColor(ui.blue);
         add.setGravity(Gravity.CENTER);
         add.setPadding(dp(12), 0, dp(8), 0);
         add.setOnClickListener(v -> showAddDialog());
@@ -51,7 +51,7 @@ public final class TrustedDevicesActivity extends Activity {
         TextView hint = ui.text(
                 "把控制端“本机配对信息”中的内容粘贴到这里。开启“仅允许可信设备控制”后，只有列表中的设备能连接本机。",
                 13, false);
-        hint.setTextColor(MobileUi.SECONDARY);
+        hint.setTextColor(ui.secondary);
         hint.setLineSpacing(dp(3), 1f);
         hint.setPadding(dp(4), dp(6), dp(4), dp(16));
         page.addView(hint);
@@ -79,7 +79,7 @@ public final class TrustedDevicesActivity extends Activity {
             ui.card(empty, 22);
             FrameLayout badge = new FrameLayout(this);
             badge.setBackground(ui.background(0xFFEAF1FB, 26));
-            MobileUi.Icon icon = ui.icon("key", MobileUi.BLUE);
+            MobileUi.Icon icon = ui.icon("key", ui.blue);
             badge.addView(icon, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
             LinearLayout.LayoutParams badgeParams = ui.size(52, 52);
             badgeParams.gravity = Gravity.CENTER;
@@ -89,7 +89,7 @@ public final class TrustedDevicesActivity extends Activity {
             emptyTitle.setPadding(0, dp(14), 0, 0);
             empty.addView(emptyTitle);
             TextView emptyHint = ui.text("点右上角“添加”，粘贴控制端的配对信息", 13, false);
-            emptyHint.setTextColor(MobileUi.SECONDARY);
+            emptyHint.setTextColor(ui.secondary);
             emptyHint.setGravity(Gravity.CENTER);
             emptyHint.setPadding(0, dp(6), 0, 0);
             empty.addView(emptyHint);
@@ -107,7 +107,7 @@ public final class TrustedDevicesActivity extends Activity {
         list.addView(card);
         ui.gap(list, 18);
         TextView footer = ui.text("移除后，该设备再次连接需要重新配对。", 12, false);
-        footer.setTextColor(MobileUi.SECONDARY);
+        footer.setTextColor(ui.secondary);
         footer.setGravity(Gravity.CENTER);
         footer.setPadding(0, 0, 0, dp(8));
         list.addView(footer);
@@ -118,7 +118,7 @@ public final class TrustedDevicesActivity extends Activity {
         row.setPadding(dp(16), dp(14), dp(10), dp(14));
         FrameLayout badge = new FrameLayout(this);
         badge.setBackground(ui.background(0xFFEAF1FB, 22));
-        badge.addView(ui.icon("key", MobileUi.BLUE),
+        badge.addView(ui.icon("key", ui.blue),
                 new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
         row.addView(badge, ui.size(40, 40));
         LinearLayout text = ui.column();
@@ -129,7 +129,7 @@ public final class TrustedDevicesActivity extends Activity {
         String fingerprint = HostTrust.fingerprint(device.publicKey);
         TextView detail = ui.text("ID " + device.deviceId + " · " + fingerprint.substring(
                 0, Math.min(12, fingerprint.length())), 12, false);
-        detail.setTextColor(MobileUi.SECONDARY);
+        detail.setTextColor(ui.secondary);
         detail.setPadding(0, dp(3), 0, 0);
         text.addView(detail);
         row.addView(text, textParams);
@@ -150,7 +150,7 @@ public final class TrustedDevicesActivity extends Activity {
         LinearLayout content = ui.column();
         content.setPadding(dp(20), dp(4), dp(20), 0);
         TextView label = ui.text("配对信息", 13, true);
-        label.setTextColor(MobileUi.SECONDARY);
+        label.setTextColor(ui.secondary);
         content.addView(label);
         EditText input = new EditText(this);
         input.setHint("{\"type\":\"crossdesk-pairing\", ...}");

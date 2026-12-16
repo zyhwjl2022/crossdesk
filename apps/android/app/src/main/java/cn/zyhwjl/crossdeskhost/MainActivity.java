@@ -35,7 +35,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import cn.crossdesk.mobile.VirtualMousePreference.Mode;
+import cn.zyhwjl.crossdeskhost.VirtualMousePreference.Mode;
 
 import static cn.zyhwjl.crossdeskhost.MobileUi.*;
 
@@ -473,7 +473,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         ui.gap(connection,16);
         LinearLayout hostHeading=row();
         hostHeading.addView(text("被控记录",16,true),new LinearLayout.LayoutParams(0,-2,1));
-        TextView hostManage=text("管理",13,true);hostManage.setTextColor(BLUE);hostManage.setGravity(Gravity.CENTER);hostManage.setPadding(dp(10),0,0,0);
+        TextView hostManage=text("管理",13,true);hostManage.setTextColor(ui.blue);hostManage.setGravity(Gravity.CENTER);hostManage.setPadding(dp(10),0,0,0);
         hostManage.setOnClickListener(v->startActivity(new Intent(this,HostActivity.class)));
         hostHeading.addView(hostManage,ui.size(-2,40));
         connection.addView(hostHeading);

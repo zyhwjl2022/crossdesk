@@ -38,8 +38,8 @@ public final class HostActivity extends Activity {
                 String text = HostService.status;
                 status.setText(text);
                 status.setTextColor(HostService.active
-                        ? (HostService.connected ? MobileUi.GREEN : MobileUi.BLUE)
-                        : MobileUi.SECONDARY);
+                        ? (HostService.connected ? ui.green : ui.blue)
+                        : ui.secondary);
                 if (statusDetail != null) statusDetail.setText(detailText());
             }
             if (idValue != null) idValue.setText(idPart());
@@ -79,14 +79,14 @@ public final class HostActivity extends Activity {
         status = ui.text(HostService.status, 19, true);
         statusRow.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
         statusDetail = ui.text("", 12, false);
-        statusDetail.setTextColor(MobileUi.SECONDARY);
+        statusDetail.setTextColor(ui.secondary);
         statusDetail.setGravity(Gravity.END);
         statusRow.addView(statusDetail);
         statusCard.addView(statusRow);
         TextView hint = ui.text(
                 "开启后本机作为 CrossDesk 被控端。root 负责采集与输入，锁屏时也能保持连接。",
                 13, false);
-        hint.setTextColor(MobileUi.SECONDARY);
+        hint.setTextColor(ui.secondary);
         hint.setPadding(0, dp(8), 0, 0);
         hint.setLineSpacing(dp(3), 1f);
         statusCard.addView(hint);
@@ -112,7 +112,7 @@ public final class HostActivity extends Activity {
         LinearLayout trustText = ui.column();
         trustText.addView(ui.text("仅允许可信设备控制", 16, false));
         TextView trustHint = ui.text("未通过配对验证的控制端无法连接", 12, false);
-        trustHint.setTextColor(MobileUi.SECONDARY);
+        trustHint.setTextColor(ui.secondary);
         trustHint.setPadding(0, dp(3), 0, 0);
         trustText.addView(trustHint);
         trustRow.addView(trustText, new LinearLayout.LayoutParams(0, -2, 1));
@@ -135,7 +135,7 @@ public final class HostActivity extends Activity {
         trustRow.addView(trustSwitch);
         trustCard.addView(trustRow);
         ui.divider(trustCard);
-        TextView manage = ui.action("管理可信设备", MobileUi.BLUE, () ->
+        TextView manage = ui.action("管理可信设备", ui.blue, () ->
                 startActivity(new Intent(this, TrustedDevicesActivity.class)));
         manage.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         manage.setTypeface(Typeface.DEFAULT);
@@ -167,7 +167,7 @@ public final class HostActivity extends Activity {
     private LinearLayout sectionLabel(String text) {
         LinearLayout holder = ui.column();
         TextView label = ui.text(text, 13, true);
-        label.setTextColor(MobileUi.SECONDARY);
+        label.setTextColor(ui.secondary);
         label.setPadding(dp(4), 0, 0, dp(8));
         holder.addView(label);
         return holder;
@@ -177,7 +177,7 @@ public final class HostActivity extends Activity {
         LinearLayout row = ui.row();
         row.setPadding(dp(16), dp(12), dp(10), dp(12));
         TextView caption = ui.text(label, 13, false);
-        caption.setTextColor(MobileUi.SECONDARY);
+        caption.setTextColor(ui.secondary);
         caption.setMinWidth(dp(52));
         row.addView(caption);
         TextView value = ui.text("", 17, true);
@@ -187,7 +187,7 @@ public final class HostActivity extends Activity {
         value.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(value, new LinearLayout.LayoutParams(0, -2, 1));
         TextView copy = ui.text("复制", 14, true);
-        copy.setTextColor(MobileUi.BLUE);
+        copy.setTextColor(ui.blue);
         copy.setGravity(Gravity.CENTER);
         copy.setPadding(dp(10), 0, dp(10), 0);
         copy.setOnClickListener(v -> copy(value.getText().toString()));

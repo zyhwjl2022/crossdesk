@@ -26,7 +26,7 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
-import cn.crossdesk.mobile.VirtualMousePreference.Mode;
+import cn.zyhwjl.crossdeskhost.VirtualMousePreference.Mode;
 
 @android.annotation.SuppressLint("ViewConstructor") // Constructed only with a live session, never from XML.
 final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callback {
