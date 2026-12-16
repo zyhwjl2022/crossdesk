@@ -49,7 +49,19 @@
 
 上游 `dev` 在 1.7.9 重写了 iOS 的触摸、光标与画中画层；本 fork 同期在 iOS 上也有大量自有改动。两边在同一批文件上做了互不相交的大改，**逐提交 cherry-pick 基本必然冲突**（实测 54 个提交里 49 个冲突），不要走那条路。
 
-正确做法是**以上游 iOS 源码为基准，把自有功能逐项移植回来**。目前需要保留的自有功能：
+**方向（用户 2026-12-16 明确）：在我们的代码基础上合并上游，不是反过来。**
+也就是说 `git merge upstream/dev`，冲突时**优先保留我们的实现**，上游的独立新功能才收进来；
+千万不要用 `checkout --theirs` / 整文件替换把 iOS 换回上游版本（那样会丢掉下面这些自有功能，已发生过一次）。
+唯一的例外是功能整体只属于上游（如只读连接、深色模式、文件浏览、Apple Pencil、越南语），直接采纳。
+
+合并后上游接口若变了，**改我们的代码去适配**，而不是放弃我们的功能：
+
+- 桥接与画中画的 `audioQueue` 初始化参数（`RemoteAudioPlayer` 要暴露 `queue`，`enqueue` 带时间戳）。
+- `connect` 的 `windowsUnlock` / `forceRelay` 参数。
+- 视频状态回调用 `receiveVideoStatus(encoder:captureMethod:)`，委托多了 `captureMethod`。
+- `sendClipboardText` 带 completion handler。
+
+**已确认我们有的自有功能**（保留，不要被上游覆盖）：
 
 - **后台挂起与恢复**：`RemoteSessionModel` 里 `scheduleSuspendForBackground` / `suspendConnectionForBackground` / `resumeConnectionAfterBackground` / `attemptResume`，配合 `RemoteAudioPlayer.beginBackgroundKeepAlive`（保持音频会话存活，否则进程被冻结、信令心跳无法应答）。上游只有 `applicationDidEnterBackground` 与 `suspendVideoForBackground`，**没有**连接挂起/恢复。
 - **版本检查开关**：`ignoresRemoteVersionCheck`（模型 + 设置页），默认开启。
@@ -63,7 +75,7 @@
 
 - **底部功能栏**（`Input/FunctionKeyKeyboard.swift`）：与本 fork 的版本字节相同。
 - **多指全状态快照**：上游 `RemoteTouchInputView.contactIDs` 每帧遍历所有手指，与我们的 `liveContacts` 等价。
-- **画中画**：上游提供 `automaticStartEnabled` 用户开关（设置页「切换应用时进入画中画」），默认开启；本 fork 原先的「硬性禁止自动」由用户关闭该开关即可达到同样效果。
+- **画中画**：上游重构了控制器的生命周期（`updateController` / `installController` / `removeController`），音频激活移到 `audioQueue`。可以采纳其结构，但 `automaticStartEnabled` 在本 fork **默认 false**（保持手动进入）。
 - **设备信任诊断**：我们加过又删了（`c8591da5` / `ce0cda70` 互相抵消），不要恢复。
 
 **本地验证**（改动 iOS 后必须先跑，不要只靠 CI）：
