@@ -44,9 +44,9 @@ MiniRtcVideoQuality Quality(int value) {
 
 MiniRtcVideoDegradationPreference Preference(int value) {
   switch (value) {
-    case 0: return MiniRtcVideoDegradationPreference::MaintainFrameRate;
-    case 1: return MiniRtcVideoDegradationPreference::MaintainResolution;
-    default: return MiniRtcVideoDegradationPreference::Balanced;
+    case 0: return MiniRtcVideoDegradationPreferenceMaintainFrameRate;
+    case 1: return MiniRtcVideoDegradationPreferenceMaintainResolution;
+    default: return MiniRtcVideoDegradationPreferenceBalanced;
   }
 }
 
@@ -93,7 +93,7 @@ struct HostPeer::Impl {
       std::memcpy(response, text.data(), text.size());
       return static_cast<int>(text.size());
     };
-    if (stage == MiniRtcSignalExchangeStage::PrepareLogin) {
+    if (stage == MiniRtcSignalExchangeStagePrepareLogin) {
       login_phase = LoginPhase::Idle;
       login_password.clear();
       login_request = nlohmann::json::parse(data, data + size, nullptr, false);
@@ -343,7 +343,7 @@ struct HostPeer::Impl {
     if (peer && !remote_id.empty()) {
       MiniRtcUpdateVideoSettings(peer, remote_id.data(), remote_id.size(),
                                  MiniRtcVideoQualityMedium, 30,
-                                 MiniRtcVideoDegradationPreference::Balanced);
+                                 MiniRtcVideoDegradationPreferenceBalanced);
       MiniRtcUpdateVideoBitrateLimit(peer, remote_id.data(), remote_id.size(),
                                      2000000);
       MiniRtcSetVideoSendPaused(peer, remote_id.data(), remote_id.size(), false);
@@ -592,7 +592,7 @@ struct HostPeer::Impl {
           if (peer && !remote.empty()) {
             MiniRtcUpdateVideoSettings(
                 peer, remote.data(), remote.size(), MiniRtcVideoQualityMedium, 30,
-                MiniRtcVideoDegradationPreference::Balanced);
+                MiniRtcVideoDegradationPreferenceBalanced);
             MiniRtcUpdateVideoBitrateLimit(peer, remote.data(), remote.size(),
                                            2000000);
             MiniRtcSetVideoSendPaused(peer, remote.data(), remote.size(), false);
@@ -885,7 +885,7 @@ int HostPeer::Start() {
   params.video_quality = MiniRtcVideoQualityMedium;
   params.video_frame_rate = kDefaultFps;
   params.video_degradation_preference =
-      MiniRtcVideoDegradationPreference::Balanced;
+      MiniRtcVideoDegradationPreferenceBalanced;
   params.on_signal_status = HostCallbacks::Signal;
   params.on_connection_status = HostCallbacks::Connection;
   params.on_signal_message = HostCallbacks::SignalMessage;
