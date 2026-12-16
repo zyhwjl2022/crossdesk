@@ -1,9 +1,18 @@
 import Foundation
 import Combine
 
+extension CGPoint {
+    func clamped(to bounds: CGRect) -> CGPoint {
+        CGPoint(x: min(max(x, bounds.minX), bounds.maxX),
+                y: min(max(y, bounds.minY), bounds.maxY))
+    }
+}
+
 /// Shared by the video surface and the virtual buttons. Coordinates always
 /// use normalized desktop coordinates.
 final class RemoteMouseInput: ObservableObject {
+    static let desktopBounds = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private var virtualPointerBounds = desktopBounds
     @Published var virtualPointer: CGPoint?
     @Published var showsHardwareCursor = false
     var send: ((Float, Float, Int, Int) -> Void)?
@@ -102,6 +111,11 @@ final class RemoteMouseInput: ObservableObject {
         let previous = buttons
         gestureLeft = down
         sendChanges(from: previous)
+    }
+
+    /// The fork's views pass a left/right flag; map it onto the button bits.
+    func setVirtualButton(left: Bool, down: Bool) {
+        setVirtualButton(left ? .left : .right, down: down)
     }
 
     func setVirtualButton(_ button: Button, down: Bool) {

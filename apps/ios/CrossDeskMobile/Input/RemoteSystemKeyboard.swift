@@ -241,10 +241,9 @@ final class RemoteKeyboardController: UIViewController, ObservableObject {
         guard acceptingInput else { return }
         acceptingInput = false
         NotificationCenter.default.removeObserver(self)
-        if geometry?.systemInputBar === inputBar {
-            geometry?.systemInputBar = nil
-            geometry?.refreshCoveredFrames()
-        }
+        // The geometry computes the visible height on demand; there is no cached
+        // covered-frame rect to refresh.
+        if geometry?.systemInputBar === inputBar { geometry?.systemInputBar = nil }
         finishKeyboardPresentation()
         editor.stop()
         inputBar.switchKeyboard = nil

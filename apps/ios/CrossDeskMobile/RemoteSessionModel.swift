@@ -223,7 +223,7 @@ private enum ConnectionCredentialStore {
 private final class RemoteAudioPlayer {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
-    private let queue = DispatchQueue(label: "cn.crossdesk.mobile.audio")
+    let queue = DispatchQueue(label: "cn.crossdesk.mobile.audio")
     // Older iOS audio units can reject an Int16 player-to-mixer connection
     // with an Objective-C exception. Use the standard Float32 graph format.
     private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000,
@@ -313,7 +313,8 @@ private final class RemoteAudioPlayer {
         if !player.isPlaying { player.play() }
     }
 
-    func enqueue(_ data: Data) {
+    func enqueue(_ data: Data, receivedAt: TimeInterval) {
+        _ = receivedAt
         guard !data.isEmpty, data.count.isMultiple(of: MemoryLayout<Int16>.size),
               let frameCount = AVAudioFrameCount(exactly: data.count / MemoryLayout<Int16>.size) else { return }
         queue.async {
@@ -999,7 +1000,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         // because the shared update helper never lowers the value.
         if connectAttempt == 0 { connectionProgress = 0 }
         advanceConnectionProgress(0.08)
-        bridge.connect(toRemoteID: identifier, password: password, expectedKey: expectedHostKey, saved: usingSavedCredential,
+        bridge.connect(toRemoteID: identifier, password: password, expectedKey: expectedHostKey,
+                       saved: usingSavedCredential, windowsUnlock: false, forceRelay: false,
                        displayResolutions: RemoteDisplayResolutionStore.message(key: resolutionPreferenceKey))
         armConnectWatchdog()
     }
@@ -1700,7 +1702,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             clipboardStatus = NSLocalizedString("剪贴板文本超过 128 KiB", comment: "")
             return
         }
-        bridge.sendClipboardText(text)
+        bridge.sendClipboardText(text) { _ in }
         clipboardStatus = NSLocalizedString("已发送本机剪贴板", comment: "")
     }
 
@@ -2149,7 +2151,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveAudioPCM pcmData: Data) {
         guard hasNetworkConsent, isConnected else { return }
-        audioPlayer.enqueue(pcmData)
+        audioPlayer.enqueue(pcmData, receivedAt: ProcessInfo.processInfo.systemUptime)
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveClipboardText text: String) {
@@ -2194,9 +2196,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge,
-                   didUpdateRemoteVideoEncoder encoder: String) {
+                   didUpdateRemoteVideoEncoder encoder: String,
+                   captureMethod: String) {
         guard hasNetworkConsent, isConnected else { return }
-        networkStatistics.receiveRemoteVideoEncoder(encoder)
+        networkStatistics.receiveVideoStatus(encoder: encoder, captureMethod: captureMethod)
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge,
