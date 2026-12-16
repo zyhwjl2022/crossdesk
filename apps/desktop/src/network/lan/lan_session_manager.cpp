@@ -1,6 +1,7 @@
 #include "lan_session_manager.h"
 
 #include <openssl/crypto.h>
+#include <openssl/rand.h>
 
 #include <algorithm>
 #include <thread>
@@ -89,11 +90,12 @@ void Session::Error(MiniRtcDirectError error, void* context) {
 }
 void Session::Status(MiniRtcConnectionStatus status) {
   if (closing) return;
-  if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+  if (status == MiniRtcConnectionConnected)
     ready = true;
-  else if (status == MiniRtcConnectionStatus::MiniRtcConnectionClosed ||
-           status == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
-           status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected)
+  else if (status == MiniRtcConnectionClosed ||
+           status == MiniRtcConnectionFailed ||
+           status == MiniRtcConnectionProxyRelayUnavailable ||
+           status == MiniRtcConnectionDisconnected)
     failed = true;
 }
 SessionManager::SessionManager(std::filesystem::path path, Hooks hooks)
@@ -225,6 +227,30 @@ void SessionManager::RetireListener(uint64_t id) {
         s->phase < Session::AwaitOffer)
       Close(s, "ListenerChanged");
 }
+void SessionManager::IssueInvite(int minutes, int uses) {
+  if (!TemporaryPassword::ValidUses(uses)) throw std::invalid_argument("Invalid invitation use count");
+  if (!TemporaryPassword::ValidDuration(minutes)) throw std::invalid_argument("Invalid invitation duration");
+  if (stopping_ || !listening()) throw std::runtime_error("LAN listener unavailable");
+  unsigned char bytes[8];
+  if (RAND_priv_bytes(bytes, sizeof(bytes)) != 1) throw std::runtime_error("Cannot generate invite");
+  std::string code;
+  for (auto b : bytes) code += TemporaryPassword::alphabet[b & 31];
+  auto verifier = DevicePassword::Hash(code);
+  if (!verifier) throw std::runtime_error("Cannot derive invite verifier");
+  RevokeInvite();
+  invite_verifier_ = std::move(*verifier);
+  const auto ttl = std::chrono::minutes(minutes);
+  invite_ = {invite_verifier_.salt, std::move(code), Clock::now() + ttl,
+             TemporaryPassword::WallClock::now() + ttl, uses};
+}
+
+void SessionManager::RevokeInvite() {
+  Wipe(invite_.code);
+  admitted_invite_requests_.clear();
+  invite_ = {};
+  invite_verifier_ = {};
+}
+
 void SessionManager::ResetPassword() {
   if (stopping_ || reset_job_.valid()) return;
   reset_job_ =
@@ -308,25 +334,25 @@ void SessionManager::SetAccepting(bool accepting) {
     identity_ = std::move(latest);
     interface_check_ = {};
   } else {
+    RevokeInvite();
     for (const auto& [_, listener] : listeners_) RetireListener(listener.id);
     listeners_.clear();
     listener_errors_.clear();
     listener_warnings_.clear();
 #ifdef _WIN32
-    machine_listener_lease_.reset();
+    transport_.ReleaseMachineListeners();
 #endif
   }
   accepting_ = accepting;
 }
 
 bool SessionManager::CanBindListeners() {
+  if (!accepting_) return false;
 #ifdef _WIN32
-  if (identity_.directory() == SharedHostIdentity::LanDirectory() && !machine_listener_lease_) {
-    machine_listener_lease_ = SharedHostIdentity::ClaimLanListeners();
-    if (!machine_listener_lease_) return false;
-  }
+  if (identity_.directory() == SharedHostIdentity::LanDirectory())
+    return transport_.ClaimMachineListeners();
 #endif
-  return accepting_;
+  return true;
 }
 
 void SessionManager::RefreshListeners() {
@@ -375,7 +401,9 @@ SessionManager::SessionPtr SessionManager::Connect(
     const std::string& expected_key, bool saved_password) {
   if (stopping_ || sessions_.size() >= 24 || (controller_peer_ && !sessions_.empty()))
     throw std::runtime_error("LAN connection limit reached");
-  if (!ValidPassword(password))
+  auto code = TemporaryPassword::Normalize(password);
+  if (!code.empty()) password = std::move(code);
+  else if (!ValidPassword(password))
     throw std::runtime_error(
         "LAN password must contain exactly 6 ASCII letters or digits");
   const auto target = ParseDialEndpoint(address, port);
@@ -491,6 +519,10 @@ void SessionManager::Message(const SessionPtr& s, const std::string& text) {
         j.at("version") == 2 && j.at("type").is_string() &&
         !j.contains("user_id") && !j.contains("remote_user_id"));
   const auto type = j.at("type").get<std::string>();
+  // Retransmission on the same TLS session shares its original admission.
+  if (s->incoming && s->phase > Session::AwaitAuth && type == "auth" &&
+      !s->auth_request.empty() && j.value("request_id", std::string{}) == s->auth_request)
+    return;
   if (type == "error" && (s->session_id.empty() ||
                           (s->incoming && s->phase < Session::AwaitOffer))) {
     Check(!j.contains("session_id") && !j.contains("seq") &&
@@ -543,7 +575,9 @@ void SessionManager::Message(const SessionPtr& s, const std::string& text) {
     Capable(j, s->channel->remote_address.find(':') != std::string::npos);
     s->auth_request = j.at("request_id");
     auto& submitted = j["password"].get_ref<std::string&>();
-    if (!ValidPassword(submitted)) {
+    const bool temporary = j.value("credential_type", std::string("password")) == "temporary";
+    if (temporary) submitted = TemporaryPassword::Normalize(submitted);
+    if (temporary ? submitted.empty() : !ValidPassword(submitted)) {
       Wipe(submitted);
       Fail(s, "InvalidCredentials");
       return;
@@ -560,17 +594,19 @@ void SessionManager::Message(const SessionPtr& s, const std::string& text) {
       Fail(s, "AuthenticationRateLimited", delay);
       return;
     }
+    if (temporary) s->invite_id = invite_.id;
     s->phase = Session::Authenticating;
     auth_jobs_.push_back(
         {s,
          std::async(std::launch::async,
                     [this, password = std::exchange(submitted, {}),
-                     record = identity_.verifier(),
+                     record = identity_.verifier(), temporary, verifier = invite_verifier_,
                      source = s->channel->remote_address,
                      target = identity_.id()]() mutable {
                       try {
                         auto result = auth_limiter_.Verify(source, target, [&] {
-                          return Identity::VerifyPassword(record, password);
+                          return temporary ? DevicePassword::Verify(verifier, password)
+                                           : Identity::VerifyPassword(record, password);
                         });
                         Wipe(password);
                         return result;
@@ -658,6 +694,7 @@ void SessionManager::Close(const SessionPtr& s, const std::string& error) {
 void SessionManager::Stop() {
   if (stopping_) return;
   stopping_ = true;
+  RevokeInvite();
   for (const auto& [_, listener] : listeners_) transport_.StopAccept(listener.id);
   listeners_.clear();
   listener_errors_.clear();
@@ -711,6 +748,7 @@ void SessionManager::FinishPasswordChange() {
 }
 
 void SessionManager::Tick() {
+  if (!invite_.id.empty() && !invite_.Remaining()) RevokeInvite();
   if (Ready(reset_job_)) FinishPasswordChange();
   for (auto it = auth_jobs_.begin(); it != auth_jobs_.end();) {
     if (!Ready(it->result)) {
@@ -764,8 +802,19 @@ void SessionManager::Tick() {
       Fail(s, FailureReason(*s, "PeerPreparationFailed"));
       continue;
     }
+    if (!s->invite_id.empty()) {
+      if (s->invite_id != invite_.id || !invite_.Remaining() ||
+          (invite_.remaining_uses > 0 && !admitted_invite_requests_.insert(s->auth_request).second)) {
+        Fail(s, "InvalidCredentials");
+        continue;
+      }
+      if (invite_.remaining_uses > 0 && --invite_.remaining_uses == 0) RevokeInvite();
+    }
     hooks_.attached(s);
-    transport_.Authenticated(s->channel);
+    transport_.Authenticated(s->channel, [weak = std::weak_ptr<Session>(s)] {
+      auto session = weak.lock();
+      return session && session->DataAllowed();
+    });
     if (s->incoming) {
       s->phase = Session::AwaitOffer;
       s->deadline = Clock::now() + std::chrono::seconds(5);
@@ -789,16 +838,24 @@ void SessionManager::Tick() {
       }
     }
   }
+  const auto find_listener = [this](uint64_t id) {
+    return std::find_if(listeners_.begin(), listeners_.end(),
+                        [id](const auto& item) { return item.second.id == id; });
+  };
   for (auto& event : transport_.Poll()) {
+    if (event.kind == Transport::Event::ListenerStopped) {
+      const auto listener = find_listener(event.listener);
+      if (listener != listeners_.end()) {
+        listeners_.erase(listener);
+        interface_check_ = {};
+        if (hooks_.diagnostic) hooks_.diagnostic("resuming listener after stalled manager");
+      }
+      continue;
+    }
     auto it = sessions_.find(event.channel->id);
     if (it == sessions_.end()) {
-      const auto listener = std::find_if(
-          listeners_.begin(), listeners_.end(), [&](const auto& entry) {
-            return entry.second.id == event.channel->listener;
-          });
       if (event.kind != Transport::Event::Open || !event.channel->incoming ||
-          stopping_ || listener == listeners_.end() ||
-          event.channel->listener != listener->second.id) {
+          stopping_ || find_listener(event.channel->listener) == listeners_.end()) {
         transport_.Close(event.channel);
         continue;
       }
@@ -829,6 +886,8 @@ void SessionManager::Tick() {
                      {"request_id", s->auth_request},
                      {"password", std::exchange(s->password, {})},
                      {"capabilities", Capabilities()}};
+        if (auth["password"].get_ref<const std::string&>().size() == 8)
+          auth["credential_type"] = "temporary";
         Send(s, auth);
         Wipe(auth["password"].get_ref<std::string&>());
       }
@@ -896,6 +955,10 @@ void SessionManager::Tick() {
       }
       s->phase = Session::Connected;
       s->authorized = true;
+      if (!s->DataAllowed()) {
+        Fail(s, FailureReason(*s, "SecureTransportFailed"));
+        continue;
+      }
       hooks_.connected(s);
     }
   }

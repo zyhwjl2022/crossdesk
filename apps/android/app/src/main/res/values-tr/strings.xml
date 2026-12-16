@@ -468,4 +468,82 @@
     <string name="text_30e6acee013bae58" formatted="false">"Uzak bilgisayarın sanal mikrofonu kullanılamıyor. O bilgisayardaki ses aygıtlarını kontrol edip tekrar deneyin."</string>
     <string name="text_a4348376c4aaa42e" formatted="false">"Bu mikrofon kullanılamıyor. Bu bilgisayardaki varsayılan girişi ve mikrofon iznini kontrol edin."</string>
     <string name="text_151d2bfd6318f62f" formatted="false">"Mikrofon bağlanamadı. Yeniden denemek için tıklayın."</string>
+    <string name="text_44fb814b166ed6ae" formatted="false">"Tema"</string>
+    <string name="text_484092c739e4a3f9" formatted="false">"Sistem varsayılanı"</string>
+    <string name="text_300cb577254eaa90" formatted="false">"Açık"</string>
+    <string name="text_29edc1452effafa6" formatted="false">"Koyu"</string>
+    <string name="text_942ec7468150ec6c" formatted="false">"Pano metnini iki yönde otomatik eşitle"</string>
+    <string name="text_90d6c18906df36df" formatted="false">"Yalnızca bu oturumda geçerlidir. Uygulamaya döndüğünüzde yeni kopyalanan metin uzak bilgisayara gönderilir. Orada kopyalanan metin yerel panonun içeriğini değiştirir."</string>
+    <string name="text_f3c32e652f6592d1" formatted="false">"Dosya aktarımları"</string>
+    <string name="text_f35129ee041021b1" formatted="false">"Sırada"</string>
+    <string name="text_f28461bb49c85647" formatted="false">"Tamamlandı"</string>
+    <string name="text_28384d7afd2e4fa6" formatted="false">"Başarısız"</string>
+    <string name="text_6bdb4435095e5d28" formatted="false">"Kaydediliyor…"</string>
+    <string name="text_98bf23eaa25755d3" formatted="false">"İşlenen: {0}/{1}"</string>
+    <string name="text_7a8c946f6070b30c" formatted="false">"Başarısız: {0}"</string>
+    <string name="text_f19f31f1b0abe41d" formatted="false">"Sanal fare işaretçisini sabitle"</string>
+    <string name="text_0650ffea68a34cf3" formatted="false">"İşaretçiyi sabitle"</string>
+    <string name="text_b6cd8dc78a0aa7dd" formatted="false">"İşaretçiyi izle"</string>
+    <string name="text_2e567e3045bf92aa" formatted="false">"Kaydırma yönünü ters çevir"</string>
+    <string name="text_c7b97577fad7a3bd" formatted="false">"Cihaz kimliği ve kaydetmeyi seçtiğiniz erişim parolaları Android Keystore ile şifrelenir. Bağlantı kayıtları yalnızca bu cihazda saklanır ve cihaz yedeklerine dahil edilmez. Oturum sona erdiğinde uygulama, uzak panodan önbelleğe aldığı metni siler. Uygulamadan ayrıldığınızda oturum resim içinde resim veya bağlantı bildirimi aracılığıyla sürer. Bağlantıyı uygulamadan veya bildirimden kesebilirsiniz."</string>
+    <string name="text_e81c126513d33985" formatted="false">"Telefondaki tam ekran oturumlarda sistemin döndürme kilidi açık olsa bile ekran telefonla birlikte döner. Geçerli yönü kilitlemek için bu seçeneği kapatın."</string>
+    <string name="text_d2f8a08c376d2e9f" formatted="false">"Fare tekerleği"</string>
+    <string name="text_9ec9daaf1a540f60" formatted="false">"Orta tıklama için dokunun, kaydırmak için yukarı veya aşağı sürükleyin. Orta tuşla sürüklemek için önce basılı tutun."</string>
+    <string name="text_fadb1cd6229d3aee" formatted="false">"Bağlantı parolasını düzenle"</string>
+    <string name="text_16626407276da961" formatted="false">"Kilit açma parolasını düzenle"</string>
+    <string name="text_4245a5c3538c7dd2" formatted="false">"A–Z, a–z veya 0–9 kullanarak 1–6 karakterlik bir parola girin"</string>
+    <string name="text_cf5aed850da24113" formatted="false">"Erişim parolası tam 6 karakter olmalı ve yalnızca A–Z, a–z veya 0–9 içermelidir. Büyük ve küçük harfler farklıdır."</string>
+    <string name="text_98874e2d43f106db" formatted="false">"Cihazı doğrulamak için bu ana bilgisayar adına «Parolayı hatırla» seçiliyken bağlanın."</string>
+    <string name="text_36e1671c92084544" formatted="false">"Bu Windows hesabı için kayıtlı parolanın kullanımını onaylayın"</string>
+    <string name="text_aeb20e126961be55" formatted="false">"Parola kaydedilemedi. Sistem kimlik bilgileri deposunu denetleyip yeniden deneyin."</string>
+    <string name="text_78d080e88e501132" formatted="false">"Kilit ekranı parolasını kullanmak için bir sonraki bağlantıda “Parolayı kaydet” seçeneğini işaretleyin."</string>
+    <string name="text_c82836c9ca9b3b38" formatted="false">"Fareyi bırakmak için Ctrl+Alt+Enter tuşlarına basın veya yüzen düğmeye dokunun"</string>
+    <string name="text_8e12e4cc7831176f" formatted="false">"Oyun için fare yakalanamadı"</string>
+    <string name="text_43de059481c7c684" formatted="false">"Boş düzen"</string>
+    <string name="text_7345d127b36e33a0" formatted="false">"Yön çubuğu"</string>
+    <string name="text_7be0d8216f325b13" formatted="false">"Denetim ekle"</string>
+    <string name="text_df29d41a73d0a06d" formatted="false">"Kontrol eklemek için + simgesine, düzeni değiştirmek için düzen adına dokunun"</string>
+    <string name="text_d536afe77907ed12" formatted="false">"Düzenleme çubuğunu üste veya alta taşı"</string>
+    <string name="text_6b123c2fba3b96af" formatted="false">"Yalnızca görüntüleme modu etkin"</string>
+    <string name="text_2391171042ac2f97" formatted="false">"Tüm denetleyicilerin bağlantısı kesilince ekran kilitlenir"</string>
+    <string name="text_563e96f5c3806409" formatted="false">"Kilitle ve bağlantıyı kes"</string>
+    <string name="text_cb448b26e6e4220f" formatted="false">"Bu cihazı başka denetleyiciler kullanıyor"</string>
+    <string name="text_03a6c091cc4ad892" formatted="false">"Ekran kilidi isteniyor…"</string>
+    <string name="text_10da4d058869f01c" formatted="false">"Ekran kilitlenemedi. Bağlantıyı kesmeden önce ekranı elle kilitleyin."</string>
+    <string name="text_7ed8f91d833e03eb" formatted="false">"Aktarıcı üzerinden bağlanmaya zorla"</string>
+    <string name="text_46fb6889281c6f75" formatted="false">"Denetleyici"</string>
+    <string name="text_19e8822a72232927" formatted="false">"Uzak cihaz"</string>
+    <string name="text_1a18594eba52255c" formatted="false">"Ekran yakalama yöntemi"</string>
+    <string name="text_2ab3a057860d525f" formatted="false">"Sol tıklamak için dokunun, işaretçiyi taşımak için kaydırın, sürüklemek için basılı tutup hareket ettirin. İki parmakla dokunarak sağ tıklayın, kaydırarak içeriği kaydırın veya parmakları açıp kapatarak yakınlaştırın. Büyütülen görüntüyü üç parmakla taşıyın."</string>
+    <string name="text_330ea7cdc7670ecd" formatted="false">"Bu cihaza kopyala"</string>
+    <string name="text_c572d3ac29a35d0e" formatted="false">"Bu cihazdan yapıştır"</string>
+    <string name="text_e05216884f299694" formatted="false">"Uzak cihaza yapıştır"</string>
+    <string name="text_3c02b8f7027fc0eb" formatted="false">"Panodaki metin 128 KiB sınırını aşıyor"</string>
+    <string name="text_7f0fc27034b520a0" formatted="false">"Uzak cihazdaki metin kopyalandı"</string>
+    <string name="text_2cf2fd55b6881321" formatted="false">"Uzak cihazdan henüz metin alınmadı"</string>
+    <string name="text_22eedb0c11e246f8" formatted="false">"Uzak sayfayı iki parmakla kaydırın. Yakınlaştırılmış görüntüyü üç parmakla sürükleyin."</string>
+    <string name="text_1bf57f669878ccd8" formatted="false">"Uzak Windows oturumu kilitli"</string>
+    <string name="text_97fc2b6662998620" formatted="false">"Windows hesabı parolası"</string>
+    <string name="text_0ac54aad5a72790d" formatted="false">"Windows oturum açma ekranında PIN kullan"</string>
+    <string name="text_5c1aeb0a14f91cb4" formatted="false">"Bu hesabın parolası yok"</string>
+    <string name="text_81246e8192d8257f" formatted="false">"Bir dahaki sefere otomatik oturum aç"</string>
+    <string name="text_70fba17fffb72f1a" formatted="false">"Kilidi aç"</string>
+    <string name="text_924b2fb6ad4b55d9" formatted="false">"Windows parolası gönderilemedi."</string>
+    <string name="text_1ed6f914cf7c7f0d" formatted="false">"Windows hesap parolasını reddetti. Bu iletiyi kapatıp uzak oturum açma ekranında yeniden deneyin veya PIN’i seçin."</string>
+    <string name="text_6093cc0f76fa7643" formatted="false">"Yerel kimlik bilgisi deposundaki Windows parolası güncellenemedi."</string>
+    <string name="text_b11cda782c2e1622" formatted="false">"Bu cihazdaki hesabının kilidini açmak için bu bilgisayara kaydedin."</string>
+    <string name="text_6da8ff97c7e512b0" formatted="false">"Uzak oturum açma ekranında kilidi açmayı tamamlayın."</string>
+    <string name="text_4421bcd0ad937f6c" formatted="false">"Yüklenemedi. Tekrar denemek için dokunun"</string>
+    <string name="text_114d0f9ac6993d81" formatted="false">"Uzak dosyalar"</string>
+    <string name="text_4673a23061656125" formatted="false">"İndir"</string>
+    <string name="text_de7b72a3f8525fba" formatted="false">"Sürücüler"</string>
+    <string name="text_963f3b5d1c4fa20a" formatted="false">"Üst klasör"</string>
+    <string name="text_aee88743413144a2" formatted="false">"Yenile"</string>
+    <string name="text_8413b6cec2bea3f4" formatted="false">"Boş klasör"</string>
+    <string name="text_6bff6a717a8c4fe8" formatted="false">"Ana klasör"</string>
+    <string name="text_163a0d24c50fcbf2" formatted="false">"Uzak dosyalara göz atılamıyor. Dosyaları bilgisayardan gönderin."</string>
+    <string name="text_45f5dfb2c9262c74" formatted="false">"İndirme başarısız oldu. Tekrar deneyin."</string>
+    <string name="text_589de1433cbfdab4" formatted="false">"Aktarım geçmişi"</string>
+    <string name="text_990f283d1b1d7b57" formatted="false">"Henüz aktarım yok"</string>
+    <string name="text_95d30bca39245514" formatted="false">"{0} seçildi"</string>
 </resources>

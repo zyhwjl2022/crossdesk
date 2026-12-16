@@ -472,6 +472,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var connectionStatus = NSLocalizedString("未连接", comment: "")
     @Published private(set) var localIdentity = ""
     @Published private(set) var identityStorageWarning: String?
+    /// Watch-only connection: no input is sent to the remote.
+    @Published var connectViewOnly = false
+    @Published private(set) var viewOnly = false {
+        didSet { bridge.viewOnly = viewOnly }
+    }
     @Published private(set) var isConnecting = false
     @Published private(set) var isConnected = false
     @Published private(set) var supportsMicrophone = false
@@ -547,9 +552,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var remoteUpdateMessage: String?
     @Published private(set) var remotePlatform: RemoteHostPlatform = .unknown
 
-    let bridge = CrossDeskRTCBridge()
+    // Created in init: both need the audio player's serial queue.
+    let bridge: CrossDeskRTCBridge
     private let networkPath = NWPathMonitor()
-    let pictureInPicture = RemotePictureInPicture()
+    let pictureInPicture: RemotePictureInPicture
     let announcements = AnnouncementInbox()
     let appUpdates = AppUpdateChecker()
     private var appIsActive = false
@@ -618,6 +624,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     override init() {
+        let player = RemoteAudioPlayer()
+        audioPlayer = player
+        pictureInPicture = RemotePictureInPicture(audioQueue: player.queue)
+        bridge = CrossDeskRTCBridge(audioQueue: player.queue,
+                                    audioHandler: player.enqueue)
         super.init()
         history = (customServer ?? .official).history
         history.adoptLegacyHistory()
@@ -922,7 +933,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         return nil
     }
 
-    func connect(password: String, rememberPassword: Bool, saved: Bool = false, replacement: String? = nil) {
+    func connect(password: String, rememberPassword: Bool, viewOnly: Bool = false,
+                 saved: Bool = false, replacement: String? = nil) {
+        self.viewOnly = viewOnly
         guard canStartConnection else { return }
         connectAttempt = 0
         guard let target = connectionTarget(remoteID.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }

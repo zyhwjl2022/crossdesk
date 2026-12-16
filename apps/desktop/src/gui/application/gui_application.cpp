@@ -55,7 +55,9 @@
 #include "features/input/pointer_motion.h"
 #include "relative_mouse_motion.h"
 #include "features/input/stream_keyboard_focus.h"
+#include "drop_directory.h"
 #include "filesystem_utf8.h"
+#include "keyboard_layout_mode.h"
 #include "localization.h"
 #include "platform.h"
 #ifndef __OHOS__
@@ -70,6 +72,7 @@
 #include "runtime/display_window_frame.h"
 #if _WIN32
 #include <windows.h>
+#include <GL/gl.h>
 
 #include "platform/path_backend.h"
 #include "platform/windows/gui/folder_dialog.h"
@@ -77,6 +80,7 @@
 #include "platform/windows/gui/session_end_observer.h"
 #include "platform/windows/gui/pending_connect.h"
 #include "platform/windows/gui/shortcut.h"
+#include "platform/windows/gui/stream_file_drop.h"
 #include "platform/windows/gui/stream_fullscreen.h"
 #include "platform/windows/gui/stream_titlebar.h"
 #include "platform/windows/gui/tray/win_tray.h"
@@ -87,7 +91,9 @@
 #include "platform/windows/service/autostart_control.h"
 #include "platform/windows/service/interactive_desktop.h"
 #include "platform/windows/service/unattended_config.h"
+#include "platform/windows/speaker_capturer/process_audio_loopback.h"
 #elif defined(__APPLE__)
+#include "platform/macos/runtime_daemon.h"
 #include "platform/macos/gui/tray/mac_tray.h"
 #include "platform/macos/gui/video_frame_scheduler.h"
 #include "platform/macos/gui/metal_video_renderer.h"
@@ -120,6 +126,7 @@
 #include "ui/model_update.h"
 #include "ui/release_notes_text.h"
 #include "ui/ui_localization.h"
+#include "ui/ui_theme.h"
 #include "update_checker.h"
 #if CROSSDESK_HAS_UPDATER
 #include "updater/update_controller.h"
@@ -132,6 +139,18 @@ namespace {
 
 using namespace std::chrono_literals;
 
+std::optional<MouseFlag> PointerButtonFlag(int button, bool down) {
+  using Button = slint::PointerEventButton;
+  switch (static_cast<Button>(button)) {
+    case Button::Left: return down ? MouseFlag::left_down : MouseFlag::left_up;
+    case Button::Right: return down ? MouseFlag::right_down : MouseFlag::right_up;
+    case Button::Middle: return down ? MouseFlag::middle_down : MouseFlag::middle_up;
+    case Button::Back: return down ? MouseFlag::back_down : MouseFlag::back_up;
+    case Button::Forward: return down ? MouseFlag::forward_down : MouseFlag::forward_up;
+    default: return std::nullopt;  // Other has no unique physical button number.
+  }
+}
+
 void RequestDisplayKeyFrame(gui_detail::RemoteSession& session, int display) {
   {
     std::lock_guard lock(session.remote_version_mutex_);
@@ -142,13 +161,14 @@ void RequestDisplayKeyFrame(gui_detail::RemoteSession& session, int display) {
   MiniRtcRequestRemoteVideoKeyFrame(session.peer_, id.data(), id.size(), stream.c_str());
 }
 
-bool PrimaryFrameRefreshDue(gui_detail::RemoteSession& session, bool expected, bool presented,
-                            FirstFrameRetry::Clock::time_point now) {
+int PrimaryFrameRefreshTarget(gui_detail::RemoteSession& session, bool expected, bool presented,
+                              FirstFrameRetry::Clock::time_point now) {
   if (!expected && session.primary_video_expected_) session.received_display_ = -1;
   session.primary_video_expected_ = expected;
-  const int slot = session.selected_display_.load();
+  const auto display = session.display_windows_.Poll(now);
+  const int slot = display.pending >= 0 ? display.pending : display.current;
   const bool waiting = expected && (!presented || session.received_display_ != slot);
-  return session.first_frame_retry_.Due(waiting, now);
+  return session.first_frame_retry_.Due(waiting, now) ? slot : -1;
 }
 
 bool IsPreciseScrollEvent([[maybe_unused]] const slint::Window& window) {
@@ -257,6 +277,25 @@ class ScopedUnsetEnvironmentVariable {
   const char* name_;
   std::optional<std::string> original_value_;
 };
+
+bool X11SupportsWindowMove(Display* display) {
+  if (!display) return false;
+  const Atom supported = XInternAtom(display, "_NET_SUPPORTED", True);
+  const Atom move_resize = XInternAtom(display, "_NET_WM_MOVERESIZE", True);
+  if (supported == None || move_resize == None) return false;
+
+  Atom type = None;
+  int format = 0;
+  unsigned long count = 0, remaining = 0;
+  unsigned char* data = nullptr;
+  const int result = XGetWindowProperty(display, DefaultRootWindow(display),
+      supported, 0, 1024, False, XA_ATOM, &type, &format, &count, &remaining, &data);
+  const auto* atoms = reinterpret_cast<const Atom*>(data);
+  const bool found = result == Success && type == XA_ATOM && format == 32 &&
+                     atoms && std::find(atoms, atoms + count, move_resize) != atoms + count;
+  if (data) XFree(data);
+  return found;
+}
 
 ::Window X11GetActiveWindow(Display* display) {
   if (!display) {
@@ -570,28 +609,43 @@ std::optional<int> ParsePort(const slint::SharedString& text) {
 
 std::string ConnectionStatusText(MiniRtcConnectionStatus status, int language) {
   switch (status) {
-    case MiniRtcConnectionStatus::MiniRtcConnectionConnected:
+    case MiniRtcConnectionConnected:
       return localization::p2p_connected[language];
-    case MiniRtcConnectionStatus::MiniRtcConnectionConnecting:
+    case MiniRtcConnectionConnecting:
       return localization::p2p_connecting[language];
-    case MiniRtcConnectionStatus::MiniRtcConnectionGathering:
+    case MiniRtcConnectionGathering:
       return localization::p2p_gathering[language];
-    case MiniRtcConnectionStatus::MiniRtcConnectionDisconnected:
+    case MiniRtcConnectionDisconnected:
       return localization::p2p_disconnected[language];
-    case MiniRtcConnectionStatus::MiniRtcConnectionNoSuchTransmissionId:
+    case MiniRtcConnectionNoSuchTransmissionId:
       return localization::no_such_id[language];
-    case MiniRtcConnectionStatus::MiniRtcConnectionIncorrectPassword:
+    case MiniRtcConnectionIncorrectPassword:
       return localization::reinput_password[language];
-    case MiniRtcConnectionStatus::MiniRtcConnectionClosed:
+    case MiniRtcConnectionClosed:
       return localization::p2p_closed[language];
-    case MiniRtcConnectionStatus::MiniRtcConnectionRemoteUnavailable:
+    case MiniRtcConnectionRemoteUnavailable:
       return localization::device_offline[language];
     case MiniRtcConnectionProxyRelayUnavailable:
       return localization::proxy_relay_unavailable[language];
-    case MiniRtcConnectionStatus::MiniRtcConnectionFailed:
+    case MiniRtcConnectionFailed:
     default:
       return localization::p2p_failed[language];
   }
+}
+
+std::string PlatformVersion(HostPlatform platform, const std::string& version) {
+  const char* name = "—";
+  switch (platform) {
+    case HostPlatform::Windows: name = "Windows"; break;
+    case HostPlatform::MacOS: name = "macOS"; break;
+    case HostPlatform::Linux: name = "Linux"; break;
+    case HostPlatform::IOS: name = "iOS"; break;
+    case HostPlatform::Android: name = "Android"; break;
+    case HostPlatform::HarmonyOS: name = "HarmonyOS"; break;
+    default: break;
+  }
+  if (platform == HostPlatform::Unknown && version.empty()) return "—";
+  return std::string(name) + " / " + (version.empty() ? "—" : version);
 }
 
 std::string FormatResolution(int width, int height) {
@@ -663,12 +717,7 @@ uint32_t DecodeFirstUtf8CodePoint(const std::string& text) {
 
 int SlintKeyToWindowsVk(const std::string& text) {
   const uint32_t key = DecodeFirstUtf8CodePoint(text);
-  if (key >= 'a' && key <= 'z') {
-    return static_cast<int>(key - 'a' + 'A');
-  }
-  if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) {
-    return static_cast<int>(key);
-  }
+  if (const int vk = UsTypingKey(key).vk) return vk;
   if (key >= 0xF704 && key <= 0xF71B) {
     return 0x70 + static_cast<int>(key - 0xF704);
   }
@@ -680,6 +729,7 @@ int SlintKeyToWindowsVk(const std::string& text) {
     case 0x19:
       return 0x09;
     case 0x0A:
+    case 0x0D:
       return 0x0D;
     case 0x1B:
       return 0x1B;
@@ -751,59 +801,6 @@ int SlintKeyToWindowsVk(const std::string& text) {
       return 0x5D;
     case 0xF748:
       return 0xA6;
-    case ';':
-    case ':':
-      return 0xBA;
-    case '\'':
-    case '"':
-      return 0xDE;
-    case '`':
-    case '~':
-      return 0xC0;
-    case ',':
-    case '<':
-      return 0xBC;
-    case '.':
-    case '>':
-      return 0xBE;
-    case '/':
-    case '?':
-      return 0xBF;
-    case '\\':
-    case '|':
-      return 0xDC;
-    case '[':
-    case '{':
-      return 0xDB;
-    case ']':
-    case '}':
-      return 0xDD;
-    case '-':
-    case '_':
-      return 0xBD;
-    case '=':
-    case '+':
-      return 0xBB;
-    case '!':
-      return '1';
-    case '@':
-      return '2';
-    case '#':
-      return '3';
-    case '$':
-      return '4';
-    case '%':
-      return '5';
-    case '^':
-      return '6';
-    case '&':
-      return '7';
-    case '*':
-      return '8';
-    case '(':
-      return '9';
-    case ')':
-      return '0';
     default:
       return -1;
   }
@@ -871,6 +868,50 @@ bool CanUseGlobalPointerPosition() {
 }
 
 #ifndef __OHOS__
+using ScreenPoint = std::pair<int, int>;
+
+std::optional<ScreenPoint> RemoteFilePoint(gui_detail::RemoteSession& session, VideoPoint position) {
+  std::lock_guard lock(session.remote_version_mutex_);
+  const int index = session.selected_display_;
+  if (index < 0 || index >= static_cast<int>(session.display_info_list_.size())) return {};
+  const auto& d = session.display_info_list_[index];
+  if (d.width <= 0 || d.height <= 0) return {};
+  return ScreenPoint{d.left + std::clamp(static_cast<int>(position.x * d.width), 0, d.width - 1),
+                     d.top + std::clamp(static_cast<int>(position.y * d.height), 0, d.height - 1)};
+}
+
+std::optional<ScreenPoint> LocalFilePoint(const slint::Window& window, float x, float y) {
+  // Winit can deliver a captured release after CursorLeft with (-1, -1)
+  // instead of a final CursorMoved. Never treat that sentinel as a folder.
+#if defined(__APPLE__)
+  int sx, sy;
+  if (MacFileDragScreenPoint(window.appkit_view(), x, y, sx, sy)) return ScreenPoint{sx, sy};
+#elif defined(_WIN32)
+  POINT point{std::lround(x * window.scale_factor()), std::lround(y * window.scale_factor())};
+  if ((x == -1 && y == -1) ? GetCursorPos(&point) : ClientToScreen(window.win32_hwnd(), &point))
+    return ScreenPoint{point.x, point.y};
+#elif defined(__linux__)
+  if (window.wayland_surface()) return {};
+  std::unique_ptr<Display, decltype(&XCloseDisplay)> display(XOpenDisplay(nullptr), XCloseDisplay);
+  if (!display) return {};
+  int sx, sy;
+  ::Window child;
+  if (x == -1 && y == -1) {
+    ::Window root;
+    int local_x, local_y;
+    unsigned buttons;
+    if (XQueryPointer(display.get(), DefaultRootWindow(display.get()), &root, &child,
+                      &sx, &sy, &local_x, &local_y, &buttons)) return ScreenPoint{sx, sy};
+    return {};
+  }
+  const auto active = ActiveX11StreamWindow(display.get(), window);
+  if (active && XTranslateCoordinates(display.get(), active, DefaultRootWindow(display.get()),
+      std::lround(x * window.scale_factor()), std::lround(y * window.scale_factor()), &sx, &sy, &child))
+    return ScreenPoint{sx, sy};
+#endif
+  return {};
+}
+
 std::optional<VideoPoint> FileDropPosition(const slint::Window& window) {
   float x = 0, y = 0;
 #if defined(_WIN32)
@@ -1047,6 +1088,9 @@ window_geometry::PhysicalRect PhysicalDisplayBounds(const SDL_Rect& bounds) {
 
 bool PositionWindowAtCenter(slint::Window& window, const slint::Window& anchor,
                             float logical_width, float logical_height) {
+#if defined(_WIN32)
+  if (PositionWindowsStreamWindow(window, anchor, logical_width, logical_height)) return true;
+#endif
   if (!CanUseGlobalPointerPosition()) {
     return false;
   }
@@ -1178,6 +1222,19 @@ void DragWindow(WindowHandle& component, int phase, float mouse_x,
   state.last_local_y = mouse_y;
 }
 
+struct CursorTexture {
+  std::weak_ptr<const CapturedCursorImage> pixels;
+  slint::Image image;
+  float bitmap_scale = 1.f;
+};
+
+CursorTexture MakeCursorTexture(const std::shared_ptr<const CapturedCursorImage>& bitmap) {
+  slint::SharedPixelBuffer<slint::Rgba8Pixel> pixels(bitmap->width, bitmap->height);
+  std::memcpy(pixels.begin(), bitmap->rgba.data(), bitmap->rgba.size());
+  constexpr float kVisibleEdge = 21.f;  // Logical height of the fallback arrow.
+  return {bitmap, slint::Image(std::move(pixels)), 1.f / CursorPixelsPerLogicalUnit(*bitmap, kVisibleEdge)};
+}
+
 void* NativeCursorWindow([[maybe_unused]] slint::Window& window) {
 #if defined(__APPLE__)
   return window.appkit_view();
@@ -1261,13 +1318,10 @@ struct GuiApplication::StreamView {
         [](const auto& entry) { return entry.second.frame->visible.load(); });
   }
   std::vector<int> tab_displays;  // Visible tab index to negotiated display slot.
+  std::optional<std::pair<int, int>> detach_after_switch;  // Detached slot and replacement.
   std::vector<int> subscribed_displays;
   std::chrono::steady_clock::time_point retry_display_subscription{};
 
-  struct CursorTexture {
-    std::weak_ptr<const CapturedCursorImage> pixels;
-    slint::Image image;
-  };
   CursorImageCache<CursorTexture> cursor_textures;
   std::weak_ptr<const CapturedCursorImage> stream_cursor_pixels;
   std::shared_ptr<const CapturedCursorImage> native_cursor_bitmap;
@@ -1277,7 +1331,19 @@ struct GuiApplication::StreamView {
   std::shared_ptr<slint::VectorModel<ui::NetworkStatsRow>> stats_model =
       std::make_shared<slint::VectorModel<ui::NetworkStatsRow>>();
   WindowDragState drag;
+#ifndef __OHOS__
+  struct FileDrag {
+    ScreenPoint origin;
+    VideoPoint press;
+    bool requested = false, outside = false, handed_off = false;
+    std::optional<std::vector<std::string>> paths;
+    FileBrowser::DropTarget drop_target;
+    std::chrono::steady_clock::time_point release_deadline;
+  };
+  std::shared_ptr<FileDrag> file_drag;
+#endif
   RelativeMouseMotion game_motion;
+  bool game_exit_requested = false;
   enum class SensitivityCapture { Ready, Active, Unavailable, Handoff, HandoffInside, WarpedEdge };
   SensitivityCapture sensitivity_capture = SensitivityCapture::Ready;
   std::optional<VideoEdge> sensitivity_exit_edge;
@@ -1288,6 +1354,7 @@ struct GuiApplication::StreamView {
   int position_attempts = 2;
 #if defined(_WIN32)
   WindowsStreamFullscreen windows_fullscreen;
+  WindowsFileDrop windows_file_drop;
 #endif
 #if defined(__APPLE__)
   int chrome_attempts = 30;
@@ -1306,6 +1373,47 @@ struct GuiApplication::StreamView {
 
   bool Visible() const {
     return window->window().is_visible() && !window->window().is_minimized();
+  }
+
+  enum class PrivacyAction { Toggle, Relock, Restore };
+  void SendPrivacy(PrivacyAction request) {
+    const bool relock = request == PrivacyAction::Relock;
+    const auto& props = session;
+    if (!props->peer_ || props->closing_ || props->view_only_ ||
+        (!relock && !props->control_mouse_) ||
+        props->connection_status_.load() != MiniRtcConnectionConnected) return;
+    RemoteAction action{};
+    action.type = ControlType::privacy_command;
+    {
+      std::lock_guard lock(props->privacy_status_mutex_);
+      const auto& status = props->privacy_status_;
+      auto& command = props->privacy_request_;
+      const uint64_t now = SDL_GetTicks();
+      const auto controls = GetPrivacyControlState(
+          status, props->privacy_status_received_, command.pending,
+          now - props->privacy_status_tick_, now - command.tick);
+      if (!props->privacy_desktop_available_ ||
+          !(relock ? controls.can_lock : controls.can_toggle)) return;
+      // A host update can race the UI tick. Restoration must never toggle an
+      // already active screen off or override a local unlock.
+      if (request == PrivacyAction::Restore &&
+          (!props->privacy_restore_pending_ || !controls.can_restore ||
+           props->privacy_unlock_notice_ || props->wall_managed_)) return;
+      props->privacy_restore_pending_ = false;
+      action.pc.flag = relock ? PrivacyCommandFlag::lock
+          : controls.active ? PrivacyCommandFlag::disable : PrivacyCommandFlag::enable;
+      action.pc.block_local_input = true;
+      command = {true, now, status.revision, std::nullopt};
+      if (request == PrivacyAction::Toggle) command.preference = !controls.active;
+    }
+    const auto message = action.to_json();
+    if (MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
+                                    props->control_data_label_.c_str()) != 0) {
+      std::lock_guard lock(props->privacy_status_mutex_);
+      props->privacy_request_ = {};
+      if (!relock) props->privacy_status_received_ = false;
+      LOG_WARN("Privacy command send failed");
+    }
   }
 
   bool Fullscreen() const {
@@ -1344,6 +1452,7 @@ struct GuiApplication::StreamView {
     if (window->get_windows_titlebar() && native.win32_hwnd() &&
         !ConfigureWindowsStreamTitlebar(window))
       window->set_windows_titlebar(false);
+    if (!window->get_windows_titlebar()) ConfigureWindowsNativeTitlebar(window);
     window->set_fullscreen_top_padding(
         windows_fullscreen.Update(native.win32_hwnd(), fullscreen));
 #endif
@@ -1420,8 +1529,13 @@ struct GuiApplication::StreamView {
 };
 
 struct GuiApplication::SlintUi {
+  slint::Timer pointer_timer;
+  std::optional<RemoteAction> pending_move;
+  std::weak_ptr<RemoteSession> move_session;
+  std::chrono::steady_clock::time_point next_pointer_send{};
 #if _WIN32
   SessionEndObserver session_end;
+  WindowsStreamFullscreen wall_fullscreen;
 #endif
   gallery::Workspace gallery;
   std::filesystem::path gallery_path;
@@ -1445,13 +1559,40 @@ struct GuiApplication::SlintUi {
   gallery::WindowState connection_window, gallery_window;
   gallery::FullscreenTransition gallery_transition;
   int restore_ticks[2] = {};
-  float loaded_window_scale[2] = {};
   bool gallery_shown = false;
   std::optional<slint::PhysicalSize> observed_gallery_size;
   struct Preview {
     std::weak_ptr<RemoteSession> session;
     uint64_t sequence = 0;
     slint::Image image;
+    CursorTexture cursor;
+
+    void UpdateCursor(RemoteSession& props, int display, bool use_remote_cursor, ui::GalleryTile& tile) {
+      const int legacy = props.legacy_display_input_.Target();
+      if (display < 0 || display != props.selected_display_ || (legacy >= 0 && legacy != display)) return;
+      CursorState state{};
+      std::shared_ptr<const CapturedCursorImage> bitmap;
+      {
+        std::lock_guard lock(props.remote_cursor_state_mutex_);
+        if (!props.remote_cursor_state_received_) return;
+        state = props.remote_cursor_state_;
+        if (use_remote_cursor && state.image_id) {
+          if (const auto* image = props.cursor_images_.Find(state.image_id)) bitmap = *image;
+        }
+      }
+      const auto position = HostCursorPositionFor(state, bool(bitmap));
+      if (position.display_id != display) return;
+      tile.host_cursor.valid = true;
+      tile.host_cursor.x = position.x;
+      tile.host_cursor.y = position.y;
+      tile.cursor_shape = use_remote_cursor ? static_cast<int>(state.shape) : 0;
+      if (!bitmap) return;
+      if (cursor.pixels.lock() != bitmap) cursor = MakeCursorTexture(bitmap);
+      tile.cursor_image = cursor.image;
+      tile.cursor_scale = cursor.bitmap_scale;
+      tile.cursor_hotspot_x = bitmap->hotspot_x;
+      tile.cursor_hotspot_y = bitmap->hotspot_y;
+    }
   };
   std::unordered_map<std::string, Preview> gallery_previews;
   struct PendingPreview {
@@ -1506,8 +1647,10 @@ struct GuiApplication::SlintUi {
   std::shared_ptr<slint::VectorModel<ui::ReleaseNoteBlock>>
       release_note_blocks_model =
           std::make_shared<slint::VectorModel<ui::ReleaseNoteBlock>>();
+  std::string confirming_update;
   std::map<std::string, StreamView> streams;
   bool releasing_input = false;
+  bool gallery_video_focused = false;
   bool gallery_previous_mouse_control = false;
   std::shared_ptr<slint::VectorModel<ui::RecentConnection>> recent_model =
       std::make_shared<slint::VectorModel<ui::RecentConnection>>();
@@ -1521,6 +1664,7 @@ struct GuiApplication::SlintUi {
   std::vector<uint32_t> visible_transfer_ids;
   std::string transfer_details_peer;
   std::chrono::steady_clock::time_point next_transfer_sync{};
+  bool transfers_pending = false;
   std::optional<slint::ComponentHandle<ui::ClipboardFileNotification>> clipboard_notification;
   uint64_t clipboard_notification_id = 0;
   SDL_DisplayID clipboard_notification_display = 0;
@@ -1548,12 +1692,35 @@ struct GuiApplication::SlintUi {
   std::shared_ptr<void> file_dialog_lifetime = std::make_shared<int>(0);
   bool file_dialog_open = false;
 #if _WIN32
-  struct ReceiveFolderDialog {
+  struct WindowsPathDialog {
     bool gallery;
+    WindowsPathKind kind;
     std::stop_source stop;
     std::future<std::string> result;
   };
-  std::optional<ReceiveFolderDialog> receive_folder_dialog;
+  std::optional<WindowsPathDialog> path_dialog;
+
+  bool StartPathDialog(bool gallery, WindowsPathKind kind,
+                       const std::string& title, const std::string& initial) {
+    const HWND owner = Window(gallery)->window().win32_hwnd();
+    if (!owner) return false;
+    try {
+      std::stop_source stop;
+      std::packaged_task<std::string()> select(
+          [owner, kind, title, initial, token = stop.get_token()] {
+            return ChooseWindowsPath(owner, kind, title, initial, token);
+          });
+      // Discarding the future on shutdown must never wait for the shell.
+      auto result = select.get_future();
+      std::thread(std::move(select)).detach();
+      path_dialog.emplace(gallery, kind, std::move(stop), std::move(result));
+      file_dialog_open = true;
+      return true;
+    } catch (const std::system_error& error) {
+      LOG_WARN("Failed to start the Windows file dialog: {}", error.what());
+      return false;
+    }
+  }
 #endif
   std::chrono::steady_clock::time_point system_proxy_checked{};
   std::future<int> proxy_check;
@@ -1586,6 +1753,13 @@ struct GuiApplication::SlintUi {
 #elif (defined(__linux__) && !defined(__OHOS__))
   std::unique_ptr<LinuxTray> tray;
   Display* x11_focus_display = nullptr;
+  bool native_titlebar_move = false;
+
+  void ConfigureLinuxTitlebar(const auto& window, bool custom) const {
+    window->set_custom_titlebar(custom);
+    window->template global<ui::LinuxTitlebarStyle>().set_native_move(native_titlebar_move);
+  }
+
   int main_activation_attempts = 0;
   std::string main_activation_token;
   std::chrono::steady_clock::time_point last_x11_activation_poll{};
@@ -1628,6 +1802,7 @@ int GuiApplication::Run(bool login_launch,
   dll_log_path_ = PathToUtf8(exec_log_path_);
   InitializeLogger();
 #ifdef _WIN32
+  RecoverVbCablePlaybackDefaults();
   session_microphone_defaults_.Recover();
 #endif
 #ifndef __OHOS__
@@ -1710,6 +1885,18 @@ int GuiApplication::Run(bool login_launch,
     // than initializing a new identity or crashing with an uncaught exception.
     return -1;
   }
+#elif defined(__APPLE__)
+  if (!InitializeSettings()) {
+    // Retrying the same inaccessible identity directory would loop on login.
+    platform::MacRuntimeDaemon::Instance().Shutdown(false);
+    if (!login_launch) {
+      const auto message = localization::Literal(
+          "无法加载或保存设备身份。请检查以下目录及其读写权限，然后重新打开 CrossDesk。",
+          static_cast<int>(config_center_->GetLanguage())) + "\n\n" + cache_path_;
+      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "CrossDesk", message.c_str(), nullptr);
+    }
+    return -1;
+  }
 #else
   if (!InitializeSettings()) return -1;
 #endif
@@ -1730,10 +1917,11 @@ int GuiApplication::Run(bool login_launch,
   }
 #endif
 #if defined(__linux__) && !defined(__OHOS__)
+  HeadlessConsole::Instance().BindServers([this](const auto& line) { return ServerCommand(line); });
   HeadlessConsole::Instance().BindSettings(
       config_center_.get(), [this] {
         std::lock_guard<std::mutex> lock(password_change_mutex_);
-        return HasActiveSession() || password_change_pending_ || credential_recovery_in_progress_;
+        return server_switching_ || HasActiveSession() || password_change_pending_ || credential_recovery_in_progress_;
       }, [this](SettingEffect effect) {
         ApplySettingsFromConfig(effect == SettingEffect::reconnect);
       });
@@ -1796,14 +1984,35 @@ int GuiApplication::Run(bool login_launch,
   UpdateTickInterval();
   slint::run_event_loop(slint::EventLoopMode::RunUntilQuit);
   Cleanup();
+#ifdef _WIN32
+  if (stop_service_on_tray_exit_) {
+    // A reconnect may have queued a service start. Finish it before the final stop.
+    session_cleanup_queue_.Stop();
+    while (!StopInstalledServiceForTrayExit()) {
+      const auto message = localization::GetTrayServiceStopError(localization_language_index_);
+      if (MessageBoxW(nullptr, message, L"CrossDesk",
+                      MB_RETRYCANCEL | MB_ICONERROR | MB_SETFOREGROUND) != IDRETRY) break;
+    }
+  }
+#endif
   return 0;
 }
 
 void GuiApplication::InitializeLogger() { InitLogger(exec_log_path_); }
 
 bool GuiApplication::InitializeSettings() {
-  settings_.Load();
-  if (!settings_.UpgradeHistory()) return false;
+  try {
+    settings_.Load();
+  } catch (const std::system_error& error) {
+    LOG_ERROR("Cannot initialize device identities in '{}': {} ({})",
+              cache_path_, error.what(), error.code().value());
+    return false;
+  } catch (...) {
+    LOG_ERROR("Cannot read or initialize device identities in '{}'. Existing credentials were preserved.",
+              cache_path_);
+    return false;
+  }
+  settings_.UpgradeHistory();
   settings_.SelectHistoryServer();
   settings_.ApplyPreviewPreference();
   ReloadRecentConnections();
@@ -1858,8 +2067,7 @@ bool GuiApplication::InitializeSDL() {
 #endif
 #if (defined(__linux__) && !defined(__OHOS__)) && !defined(__APPLE__)
   const char* active_video_driver = SDL_GetCurrentVideoDriver();
-  // X11 permits the manual move/position operations used by the frameless
-  // main window. Keep native Wayland decorations as a compatibility fallback.
+  // Keep native decorations for windows created directly on Wayland.
   use_x11_custom_titlebar_ =
       active_video_driver != nullptr &&
       std::strcmp(active_video_driver, "x11") == 0;
@@ -1931,6 +2139,59 @@ void GuiApplication::InitializeUi() {
   slint::set_xdg_app_id("crossdesk");
 #endif
   ui_ = std::make_unique<SlintUi>();
+#ifdef _WIN32
+  // The probe runs in a different process. Identify the actual main window's
+  // GL renderer on its first draw after Windows has shown the HWND.
+  ui_->main->window().set_rendering_notifier(
+      [weak = slint::ComponentWeakHandle(ui_->main), logged = false](
+          slint::RenderingState state, slint::GraphicsAPI api) mutable {
+        if (logged || state != slint::RenderingState::AfterRendering ||
+            api != slint::GraphicsAPI::NativeOpenGL) return;
+        const auto main = weak.lock();
+        if (!main || !IsWindowVisible((*main)->window().win32_hwnd())) return;
+        logged = true;
+        const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+        const auto* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        LOG_INFO("Slint main window first draw after show: renderer={}, OpenGL={}",
+                 renderer ? renderer : "unknown", version ? version : "unknown");
+      });
+#endif
+  ApplyWindowThemes();
+  keyboard_.SetGameModeExitHandler([this] {
+    if (!focus_on_stream_window_ || ui_->input_display >= 0 || !ui_->gallery_control_id.empty())
+      return false;
+    auto* view = FindStreamView(controlled_remote_id_);
+    if (!view || !view->window->get_game_mode_enabled()) return false;
+    // SyncPointerShift can drain the keyboard in the middle of a button
+    // press. Finish that input before releasing the captured mouse.
+    view->game_exit_requested = true;
+    return true;
+  });
+  drain_keyboard_ = std::make_shared<std::function<void()>>([this] {
+    if (exit_ || !start_keyboard_capturer_ || !keyboard_capturer_is_started_) return;
+#if defined(__linux__) && !defined(__OHOS__)
+    SyncXWaylandWindowActivation();
+#else
+    if (ui_->gallery_control_id.empty()) {
+      if (auto* stream = FindStreamView(controlled_remote_id_))
+        SetStreamKeyboardFocus(*stream, true, ui_->input_display);
+    } else {
+      SyncStreamKeyboardFocus();
+    }
+#endif
+    if (start_keyboard_capturer_ && focus_on_stream_window_)
+      devices_.DrainCapturedKeyboardInput();
+  });
+  auto wake_keyboard = [weak = std::weak_ptr(drain_keyboard_)] {
+    slint::invoke_from_event_loop([weak] {
+      if (const auto drain = weak.lock()) (*drain)();
+    });
+  };
+#ifdef _WIN32
+  ui_->window_shortcut.SetKeyboardWakeup(std::move(wake_keyboard));
+#else
+  devices_.SetKeyboardWakeup(std::move(wake_keyboard));
+#endif
 #if defined(__linux__) && !defined(__OHOS__)
   // Headless sessions already report the corrections in the log.
   if (!HeadlessConsole::Instance().active() && !std::getenv("CROSSDESK_HEADLESS_ACTIVE"))
@@ -1961,7 +2222,7 @@ void GuiApplication::InitializeUi() {
   ui_->session_end.Start();
   ui_->window_shortcut.SetDeskHubCapsLockHandler(
       [this](HWND target, bool down, bool repeat) {
-        if (!ui_ || exit_ || ui_->gallery_control_id.empty() ||
+        if (!ui_ || exit_ || ui_->gallery_control_id.empty() || controlled_remote_id_.empty() ||
             ui_->gallery_transition.Active() || privacy_.Snapshot().input_blocked ||
             target != GetForegroundWindow() ||
             target != ui_->wall->window().win32_hwnd())
@@ -2004,7 +2265,14 @@ void GuiApplication::InitializeUi() {
   // Keep the native Windows frame. On some OpenGL drivers winit's undecorated
   // window draws at the caption inset while mouse events use the client origin.
 #if defined(__linux__) && !defined(__OHOS__)
-  ui_->main->set_custom_titlebar(use_x11_custom_titlebar_);
+  // COSMIC ignores position changes on mapped XWayland windows. Let winit
+  // initiate the move on its own X connection so it can release the grab.
+  if (use_xwayland_gui_) {
+    if (!ui_->x11_focus_display) ui_->x11_focus_display = XOpenDisplay(nullptr);
+    ui_->native_titlebar_move = X11SupportsWindowMove(ui_->x11_focus_display);
+  }
+  ui_->ConfigureLinuxTitlebar(ui_->main, use_x11_custom_titlebar_);
+  ui_->ConfigureLinuxTitlebar(ui_->wall, use_x11_custom_titlebar_);
   // Set this only at startup so dismissing the notice lasts until exit.
   ui_->main->set_wayland_notice_open(is_wayland_session);
 #endif
@@ -2016,7 +2284,6 @@ void GuiApplication::InitializeUi() {
   ui_->wall->set_gallery_selected_devices(ui_->gallery_selected_model);
   ui_->wall->set_gallery_network_devices(ui_->gallery_network_model);
   ui_->wall->set_gallery_mode(true);
-  ui_->wall->set_custom_titlebar(ui_->main->get_custom_titlebar());
   ui_->wall->set_release_note_blocks(ui_->release_note_blocks_model);
   ui_->wall->set_update_open(false);
   RegisterFontAwesome(ui_->wall->window());
@@ -2035,8 +2302,6 @@ void GuiApplication::InitializeUi() {
     std::ifstream file(std::filesystem::path(cache_path_) / "deskhub.json.window");
     if (file) {
       const auto saved = nlohmann::json::parse(file);
-      const float scale = std::max(ui_->main->window().scale_factor(), 1.0f);
-      ui_->loaded_window_scale[0] = ui_->loaded_window_scale[1] = scale;
       const int width = std::clamp(
           saved.value("width", int(default_gallery_size.width)), 640, 7680);
       const int height = std::clamp(
@@ -2054,14 +2319,12 @@ void GuiApplication::InitializeUi() {
 #endif
       if (saved.contains("wall_x"))
         ui_->gallery_window.wall_position =
-            slint::PhysicalPosition(slint::Point<int32_t>{
-                int(saved.at("wall_x").get<float>() * scale),
-                int(saved.at("wall_y").get<float>() * scale)});
+            slint::LogicalPosition({saved.at("wall_x").get<float>(),
+                                    saved.at("wall_y").get<float>()});
       if (saved.contains("connection_x"))
         ui_->connection_window.connection_position =
-            slint::PhysicalPosition(slint::Point<int32_t>{
-                int(saved.at("connection_x").get<float>() * scale),
-                int(saved.at("connection_y").get<float>() * scale)});
+            slint::LogicalPosition({saved.at("connection_x").get<float>(),
+                                    saved.at("connection_y").get<float>()});
       const float tile_width = saved.value("tile_width", 216.0f);
       if (std::isfinite(tile_width))
         // The rendered grid constrains the restored width to available space.
@@ -2161,6 +2424,10 @@ void GuiApplication::InitializeSystemTray() {
     ui_->main->set_settings_open(true);
   };
   auto exit_app = [this] {
+#if _WIN32
+    stop_service_on_tray_exit_ = SupportsServiceAutostart();
+    platform::WindowsRuntimeDaemon::Instance().Shutdown(false);
+#endif
     exit_ = true;
   };
 #if _WIN32
@@ -2234,6 +2501,22 @@ void GuiApplication::SyncMicrophoneDeviceOptions(bool gallery_window) {
   window->set_microphone_device_index(selected);
   window->set_microphone_device_options(
       std::make_shared<slint::VectorModel<slint::SharedString>>(options));
+void GuiApplication::ApplyWindowThemes() {
+  const auto preference = config_center_->GetThemePreference();
+#if defined(__APPLE__)
+  SetMacApplicationTheme(preference);
+#endif
+  ui_theme::Apply(ui_->main, preference);
+  ui_theme::Apply(ui_->wall, preference);
+  for (const auto& [_, stream] : ui_->streams) {
+    ui_theme::Apply(stream.window, preference);
+    for (const auto& [_, display] : stream.display_windows)
+      ui_theme::Apply(display.window, preference);
+  }
+  for (const auto& [_, browser] : ui_->file_browsers)
+    browser->SetTheme(preference);
+  if (ui_->transfer_window) ui_theme::Apply(*ui_->transfer_window, preference);
+  if (ui_->clipboard_notification) ui_theme::Apply(*ui_->clipboard_notification, preference);
 }
 
 void GuiApplication::ResetSettingsUi(bool gallery_window) {
@@ -2241,13 +2524,14 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
     return;
   }
 #if _WIN32
-  if (ui_->receive_folder_dialog &&
-      ui_->receive_folder_dialog->gallery == gallery_window) {
-    CancelReceiveFolderDialog();
+  if (ui_->path_dialog && ui_->path_dialog->kind == WindowsPathKind::receive_folder &&
+      ui_->path_dialog->gallery == gallery_window) {
+    CancelWindowsPathDialog();
   }
 #endif
   auto& main = ui_->Window(gallery_window);
   main->set_language_index(language_button_value_);
+  main->set_theme_index(static_cast<int>(config_center_->GetThemePreference()));
   main->set_slint_backend_index(static_cast<int>(config_center_->GetSlintBackend()));
   main->set_codec_index(video_encode_format_button_value_);
   main->set_network_mode_index(config_center_->IsIpDirectOnly() ? 1 :
@@ -2255,37 +2539,40 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_can_change_ip_only(CanChangeIpOnlyPolicy());
   main->set_settings_save_error("");
   try {
-    bool listen_all = true;
-    if (lan_) {
-      listen_all = lan_->identity().listen_all();
-    } else {
-      const auto directory = LanDirectory();
-      if (std::filesystem::exists(directory / "identity.json")) {
-        lan::Identity identity(directory);
-        identity.Load();
-        listen_all = identity.listen_all();
-      }
-    }
+    const bool listen_all = lan_ ? lan_->identity().listen_all()
+                                 : lan::Identity::ReadListenAll(LanDirectory());
     main->set_lan_listen_all(listen_all);
     main->set_lan_listen_all_draft(listen_all);
   } catch (const std::exception& error) {
     main->set_settings_save_error(
         main->global<ui::LanStrings>().invoke_error_message(UiText(error.what())));
   }
+  main->set_roughtime_enabled(config_center_->IsRoughtimeEnabled());
   main->set_force_relay_enabled(config_center_->IsForceRelay());
-  main->set_self_hosted_enabled(enable_self_hosted_);
+  ResetServerDraft(gallery_window);
 #ifdef _WIN32
   // The machine setting can also be changed by the CLI or another admin.
   enable_autostart_ = config_center_->IsEnableAutostart();
   main->set_vb_cable_setup_visible(true);
+  main->set_capture_all_audio_outputs_available(ProcessAudioLoopback::IsSupported());
+  main->set_capture_all_audio_outputs(config_center_->IsCaptureAllAudioOutputsEnabled());
   RefreshVbCableEndpoint();
 #endif
   main->set_autostart_enabled(enable_autostart_);
+  main->set_keep_awake_index(static_cast<int>(config_center_->GetKeepAwakeMode()));
 #if defined(__OHOS__)
   main->set_autostart_system_managed(true);
 #endif
   main->set_daemon_enabled(enable_daemon_);
   main->set_save_remote_previews(config_center_->IsSaveRemotePreviews());
+#if CROSSDESK_HAS_UPDATER
+  const bool updates_supported = updater_ && updater_->Supported();
+  main->set_auto_download_updates_supported(updates_supported);
+  main->set_auto_install_updates_supported(updates_supported && updater::Controller::kSupportsIdleInstall);
+  main->set_auto_download_updates(config_center_->AutoDownloadUpdates());
+  main->set_auto_install_updates(main->get_auto_install_updates_supported() &&
+                                 config_center_->AutoInstallUpdates());
+#endif
   main->set_desktop_realtime_rate_control(config_center_->IsDesktopRealtimeRateControlEnabled());
   main->set_clipboard_sync_enabled(config_center_->IsClipboardSyncEnabled());
   main->set_use_remote_cursor(config_center_->UseRemoteCursor());
@@ -2303,9 +2590,6 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_immersive_fullscreen_available(true);
   main->set_immersive_fullscreen(config_center_->IsMacosImmersiveFullscreenEnabled());
 #endif
-  main->set_swap_macos_ctrl_cmd_available(MacosModifierSwap::kSupported);
-  main->set_swap_macos_ctrl_cmd(config_center_->IsSwapMacosCtrlCmd());
-  main->invoke_sync_swap_macos_ctrl_cmd(main->get_swap_macos_ctrl_cmd());
   main->set_lock_on_disconnect_enabled(config_center_->IsLockOnDisconnect());
   main->set_trusted_devices_only(config_center_->IsTrustedDevicesOnly());
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
@@ -2338,8 +2622,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_proxy_username(UiText(proxy.username));
   main->set_proxy_password("");
   main->set_proxy_has_password(!proxy.credential.empty());
-  main->set_server_host(signal_server_ip_self_);
-  main->set_server_port(signal_server_port_self_);
+
   main->set_self_host_settings_error("");
   main->set_gallery_resolution_index(ui_->gallery.stream_settings.resolution);
   main->set_gallery_frame_rate_index(ui_->gallery.stream_settings.FrameRateIndex());
@@ -2355,18 +2638,18 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   main->on_gallery_pointer([this, main](slint::PointerEventButton button,
                                  slint::PointerEventKind kind, float x,
                                  float y) {
-    if (!ui_->gallery_control_id.empty() && !ui_->gallery_transition.Active())
+    if (SyncGalleryInputFocus())
       SendPointerInput(static_cast<int>(button), static_cast<int>(kind), x, y,
                        main->get_gallery_pointer_shift());
   });
   main->on_gallery_scroll([this, main](float dx, float dy, float x, float y) {
-    if (!ui_->gallery_control_id.empty() && !ui_->gallery_transition.Active())
+    if (SyncGalleryInputFocus())
       SendScrollInput(dx, dy, x, y, main->get_gallery_pointer_shift(),
                       IsPreciseScrollEvent(main->window()));
   });
   main->on_gallery_key([this](slint::SharedString text, bool pressed,
                              bool ctrl, bool alt, bool shift, bool meta) {
-    if (!ui_->gallery_control_id.empty() && !ui_->gallery_transition.Active())
+    if (SyncGalleryInputFocus())
       SendKeyInput(std::string(text), pressed, ctrl, alt, shift, meta);
   });
   main->on_open_gallery([this] { ShowGalleryWindow(); });
@@ -2513,16 +2796,37 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->hide();
   });
   main->on_copy_local_id([this] {
+    if (server_switching_ || !client_id_[0]) return false;
     if (!SDL_SetClipboardText(client_id_)) {
       LOG_WARN("Copy local id failed: {}", SDL_GetError());
       return false;
     }
     return true;
   });
+  main->on_is_invite([](slint::SharedString input) {
+    return !TemporaryPassword::Normalize(std::string_view(input)).empty();
+  });
+  main->on_parse_invite_uses([](slint::SharedString value) {
+    const std::string_view text(value);
+    int uses = 0;
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, uses);
+    return result.ec == std::errc{} && result.ptr == end && uses > 0 &&
+           uses <= TemporaryPassword::max_uses ? uses : 0;
+  });
+  main->on_manage_invite([this, main](slint::SharedString action, int minutes, int uses) {
+    ManageInvite(main->get_lan_mode(), std::string(action), minutes, uses);
+    SyncTemporaryPassword();
+  });
   main->on_copy_password([this](slint::SharedString password) {
-    return !password.empty() && clipboard_.SetLocalTextWithoutSync(std::string(password));
+    return !server_switching_ && !password.empty() && clipboard_.SetLocalTextWithoutSync(std::string(password));
   });
   main->on_signal_reconnect_requested([this](bool register_device) {
+    if (!server_switching_ && (!HasRegistration() ||
+        (managed_host_frontend_ && config_center_->IsSelfHosted() && !client_id_[0]))) {
+      SwitchServer(config_center_->ActiveServer());
+      return;
+    }
 #ifdef _WIN32
     if (DetachedHostFrontend() && service_host_in_other_session_) {
       offline_warning_text_ = localization::host_other_session[localization_language_index_];
@@ -2671,10 +2975,11 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_lan_connect([this, main](slint::SharedString address,
                               slint::SharedString port,
-                              slint::SharedString password, bool remember) {
+                              slint::SharedString password, bool remember, bool view_only) {
     try {
       ConnectLan(std::string(address), lan::ParsePort(std::string(port)),
-                 std::string(password), remember, main->get_gallery_mode());
+                 std::string(password), remember,
+                 {main->get_gallery_mode(), view_only});
       if (lan_connecting_) main->set_lan_key_change("");
     } catch (const std::exception& error) {
       lan_error_ = error.what();
@@ -2682,17 +2987,20 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->set_lan_connecting(lan_connecting_ != nullptr);
     main->set_lan_message(UiText(lan_error_));
   });
-  main->on_connect_requested(
-      [this](slint::SharedString id) { ConnectFromUi(std::string(id)); });
+  const auto connect = [this, main](slint::SharedString id) {
+    ConnectFromUi(std::string(id), main->get_connect_view_only());
+  };
+  main->on_connect_requested(connect);
   main->on_format_remote_id([](slint::SharedString value) {
     return UiText(FormatRemotePeerIdInput(std::string_view(value)));
   });
-  main->on_recent_connect(
-      [this](slint::SharedString id) { ConnectFromUi(std::string(id)); });
+  main->on_recent_connect(connect);
+  main->on_recent_view_only(
+      [this](slint::SharedString id) { ConnectFromUi(std::string(id), true); });
   main->on_recent_disconnect([this](slint::SharedString id) {
     const std::string remote_id(id);
     if (auto props = FindRemoteSession(remote_id);
-        props && props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+        props && props->connection_status_ == MiniRtcConnectionConnected &&
         !props->closing_) {
       DisconnectSession(props->remote_id_);
       SyncMainWindow();
@@ -2730,7 +3038,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
 #endif
       });
   main->on_save_recent_password([this](slint::SharedString id, bool lock_screen,
-                                       slint::SharedString input) -> slint::SharedString {
+                                       slint::SharedString input, bool blank) -> slint::SharedString {
     const auto error = [this](const char* message) {
       return UiText(localization::Literal(message, localization_language_index_));
     };
@@ -2741,7 +3049,10 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         });
     if (!thumbnail_ || row == recent_connections_.end())
       return error("无法保存密码，请检查系统凭据库后重试。");
-    unlock::Secret password;
+    if (blank && (!lock_screen || row->second.platform != HostPlatform::Windows))
+      return error("此设备暂不支持自动解锁。");
+    unlock::Password password;
+    password.blank = blank;
     password.text.assign(input.data(), input.size());
     if (lock_screen) {
       if ((row->second.platform != HostPlatform::Windows && row->second.platform != HostPlatform::Linux &&
@@ -2785,24 +3096,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         localization::file_transfer_save_path[localization_language_index_];
 #if _WIN32
     if (exit_ || ui_->file_dialog_open) return;
-    const HWND owner = main->window().win32_hwnd();
-    if (!owner) return;
-    try {
-      std::stop_source stop;
-      std::packaged_task<std::string()> select(
-          [owner, title, initial_folder = std::string(main->get_file_save_path()),
-           token = stop.get_token()] {
-            return ChooseWindowsFolder(owner, title, initial_folder, token);
-          });
-      auto result = select.get_future();
-      std::thread(std::move(select)).detach();
-      ui_->receive_folder_dialog.emplace(gallery_window, std::move(stop),
-                                         std::move(result));
+    if (ui_->StartPathDialog(gallery_window, WindowsPathKind::receive_folder,
+                             title, std::string(main->get_file_save_path())))
       main->set_receive_folder_pending(true);
-      ui_->file_dialog_open = true;
-    } catch (const std::system_error& error) {
-      LOG_WARN("Failed to start the Windows folder picker: {}", error.what());
-    }
 #else
     (void)gallery_window;
     const char* folder = tinyfd_selectFolderDialog(
@@ -2863,22 +3159,42 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
 #if defined(__OHOS__)
   main->on_refresh_autostart_status([] { RefreshHarmonyAutostartStatus(); });
 #endif
-  main->on_save_self_hosted_settings([this, main] {
-    // Stage the endpoint until the surrounding settings dialog is confirmed.
-    return ValidateSelfHostedSettingsFromUi(main->get_gallery_mode());
+  main->on_select_server([this, gallery_window](int index) {
+    SelectDraftServer(gallery_window, index);
   });
-  main->on_cancel_self_hosted_settings([this, main] {
-    main->set_self_host_settings_error("");
-    const std::string host = config_center_->GetSignalServerHost();
-    main->set_server_host(UiText(host));
-    const int signal_port = config_center_->GetSignalServerPort();
-    main->set_server_port(signal_port > 0
-                                   ? UiText(std::to_string(signal_port))
-                                   : slint::SharedString{});
+  main->on_edit_server([this, gallery_window](int index) {
+    EditDraftServer(gallery_window, index);
+  });
+  main->on_save_self_hosted_settings([this, gallery_window] {
+    return ValidateSelfHostedSettingsFromUi(gallery_window);
+  });
+  main->on_remove_server([this, main, gallery_window] {
+    auto& draft = server_drafts_[gallery_window];
+    const int index = main->get_server_edit_index();
+    if (index <= 0 || index >= static_cast<int>(draft.size()) ||
+        draft[index].Key() == config_center_->ActiveServer().Key()) return;
+    const int selected = main->get_server_index();
+    draft.erase(draft.begin() + index);
+    server_draft_dirty_[gallery_window] = true;
+    RefreshServerDraft(gallery_window, selected == index ? -1 : selected - (selected > index));
+  });
+  main->on_cancel_self_hosted_settings([this, main, gallery_window] {
+    SelectDraftServer(gallery_window, main->get_server_index());
+  });
+  main->on_server_action([this](int action) {
+    const auto& change = server_switch_;
+    if (!action) return CancelServerSwitch();
+    if (change.state != SwitchState::Confirm && change.state != SwitchState::Rejected) return;
+    const auto choice = action == 2 ? SwitchAction::Register :
+        change.state == SwitchState::Confirm || change.action == SwitchAction::Reuse
+            ? SwitchAction::Reuse : SwitchAction::Select;
+    SwitchServer(change.target, choice, change.expected_id);
   });
   main->on_cancel_update([this] {
 #if CROSSDESK_HAS_UPDATER
-    if (updater_ && updater_->busy()) updater_->Cancel();
+    const auto& latest = update_checker_->latest();
+    if (updater_ && latest) updater_->Defer(latest->update_envelope);
+    if (updater_ && updater_->busy() && !updater_->downloading_in_background()) updater_->Cancel();
 #endif
   });
   main->on_open_manual_download([this] {
@@ -2895,7 +3211,11 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     const auto& latest = update_checker_->latest();
     if (latest && !latest->download_available) return;
     if (updater_ && updater_->busy()) return;
-    if (updater_ && latest && updater_->Available(latest->update_envelope)) {
+    if (updater_ && latest && updater_->Available(latest->update_envelope, latest->version)) {
+      // A manual choice, including dismissing the confirmation, takes
+      // precedence over this launch's idle timer.
+      updater_->Defer(latest->update_envelope);
+      ui_->confirming_update = latest->update_envelope;
       main->set_about_open(false);
       main->set_update_open(true);
       main->set_update_confirm_open(true);
@@ -2910,11 +3230,13 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       window->set_update_confirm_open(false);
 #if CROSSDESK_HAS_UPDATER
     const auto& latest = update_checker_->latest();
-    if (!updater_ || updater_->busy() || !latest ||
-        !updater_->Available(latest->update_envelope)) return;
+    if (!updater_ || updater_->busy() || !latest || !update_checker_->update_available() ||
+        ui_->confirming_update != latest->update_envelope ||
+        !updater_->Available(latest->update_envelope, latest->version)) return;
     updater_->Start(latest->update_envelope, config_center_->GetUpdateProxy());
     // Disable both windows immediately, before the next polling tick.
     for (const auto& window : {ui_->main, ui_->wall}) {
+      window->set_update_download_state(ui::UpdateDownloadState::Idle);
       window->set_update_install_busy(updater_->busy());
       window->set_update_install_failed(
           updater_->state() == updater::Controller::State::Failed);
@@ -2947,6 +3269,16 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     return SDL_SetClipboardText(text.c_str());
   });
   main->on_export_diagnostic_logs([this] { ExportDiagnosticLogs(); });
+  main->on_export_diagnostic_logs([this, gallery_window] { ExportDiagnosticLogs(gallery_window); });
+  main->on_open_afdian_sponsor([this] {
+    OpenUrl("https://afdian.com/a/kunkundi");
+  });
+  main->on_open_github_sponsor([this] {
+    OpenUrl("https://github.com/sponsors/kunkundi");
+  });
+  main->on_open_kofi_sponsor([this] {
+    OpenUrl("https://ko-fi.com/kunkundi");
+  });
   main->on_dismiss_release_welcome([this] {
     ui_->main->set_release_welcome_open(false);
     // Retry if the initial write failed while the dialog was on screen.
@@ -2960,24 +3292,29 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     SyncMainWindow();
   });
   main->on_connection_cancel([this] {
-    const auto props = FindRemoteSession(ui_->connection_dialog_remote_id);
-    if (!props) {
-      show_connection_status_window_ = false;
-      return;
-    }
-    DisconnectSession(props->remote_id_);
+    DisconnectSession(ui_->connection_dialog_remote_id);
     re_enter_remote_id_ = true;
     show_connection_status_window_ = false;
   });
+  main->on_connection_retry([this] {
+    const auto id = ui_->connection_dialog_remote_id;
+    const auto props = FindRemoteSession(id);
+    const auto error = reconnect_errors_.find(id);
+    if (error == reconnect_errors_.end() && (!props || !props->join_error_)) return;
+    const auto mode = error != reconnect_errors_.end() ? error->second.mode
+        : RemoteSession::StartMode{ui_->connection_dialog_gallery, props->view_only_.load()};
+    ConnectTo(id, props ? props->remote_password_ : "", props && props->remember_password_,
+              true, mode);
+    SyncConnectionDialog();
+  });
   main->on_connection_acknowledge([this] {
-    const auto props = FindRemoteSession(ui_->connection_dialog_remote_id);
-    if (props) {
-      const MiniRtcConnectionStatus status = props->connection_status_.load();
-      if (status == MiniRtcConnectionStatus::MiniRtcConnectionNoSuchTransmissionId ||
-          status == MiniRtcConnectionStatus::MiniRtcConnectionRemoteUnavailable) {
-        DisconnectSession(props->remote_id_);
-        re_enter_remote_id_ = true;
-      }
+    const auto& id = ui_->connection_dialog_remote_id;
+    const auto props = FindRemoteSession(id);
+    if (reconnect_errors_.count(id) ||
+        (props && (props->join_error_ || props->connection_status_ == MiniRtcConnectionNoSuchTransmissionId ||
+                   props->connection_status_ == MiniRtcConnectionRemoteUnavailable))) {
+      DisconnectSession(id);
+      re_enter_remote_id_ = true;
     }
     show_connection_status_window_ = false;
   });
@@ -2985,13 +3322,14 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
                                              bool remember) {
     const auto props = FindRemoteSession(ui_->connection_dialog_remote_id);
     const std::string password(value);
-    if (!props || password.empty() || password.size() > 6) {
+    const bool temporary = !TemporaryPassword::Normalize(password).empty();
+    if (!props || password.empty() || (password.size() > 6 && !temporary)) {
       return;
     }
     if (!props->connection_auth_.Begin(password)) return;
     std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
     std::memcpy(props->remote_password_, password.data(), password.size());
-    props->remember_password_ = remember;
+    props->remember_password_ = remember && !temporary;
     props->rejoin_ = true;
     need_to_rejoin_ = true;
   });
@@ -3100,6 +3438,7 @@ bool GuiApplication::SaveClipboardSyncSetting(bool enabled) {
   if (config_center_->IsClipboardSyncEnabled() == enabled) return true;
   if (config_center_->SetClipboardSyncEnabled(enabled) != 0) return false;
   clipboard_.SetSyncEnabled(enabled);
+  RefreshHostCapabilities();
   for (const auto& window : {ui_->main, ui_->wall})
     window->set_clipboard_sync_enabled(enabled);
   for (auto& [_, view] : ui_->streams) {
@@ -3109,20 +3448,13 @@ bool GuiApplication::SaveClipboardSyncSetting(bool enabled) {
   return true;
 }
 
-void GuiApplication::SyncMacosModifierSwapSetting() {
-  const bool saved = config_center_->IsSwapMacosCtrlCmd();
-  for (const auto& main : {ui_->main, ui_->wall})
-    main->invoke_sync_swap_macos_ctrl_cmd(saved);
-  for (auto& [_, view] : ui_->streams)
-    view.window->set_swap_macos_ctrl_cmd(saved);
-}
-
 void GuiApplication::BindStreamCallbacks(StreamView& view) {
   auto& stream = view.window;
   stream->set_session_unlock_can_save(unlock::VaultAvailable());
-  stream->on_submit_session_unlock([this, &view](slint::SharedString text, bool remember) {
+  stream->on_submit_session_unlock([this, &view](slint::SharedString text, bool remember, bool blank) {
     if (text.size() > 1024) return;
-    auto password = std::make_shared<unlock::Secret>();
+    auto password = std::make_shared<unlock::Password>();
+    password->blank = blank;
     password->text.assign(text.data(), text.size());
     SubmitSessionUnlock(view.session, std::move(password), remember);
   });
@@ -3149,7 +3481,6 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (!view.session->relative_mouse_supported_ || !AcceptStreamInput(view)) return;
     ReleasePressedMouseButtons();
     view.window->invoke_reset_pressed_input();
-    keyboard_.TakeEscapePress();
     ResetPointerMotion();
     view.window->set_game_mode_enabled(true);
   });
@@ -3158,6 +3489,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
         !view.session->relative_mouse_supported_) return;
     // Capture begins over the actual video, even with custom desktop pointer gain.
     if (!MapRemotePointer(*view.session, x, y, false)) return;
+    FlushPointerMove();
     if (!view.window->window().set_relative_mouse_capture(true)) {
       EndGameMouse(view);
       view.window->invoke_show_drop_error(UiText(localization::Literal(
@@ -3224,6 +3556,37 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     }
     if (mouse != old_mouse) ResetPointerMotion();
   });
+  stream->set_invert_wheel(config_center_->IsWheelInverted(view.session->device_preference_key_));
+  stream->on_save_invert_wheel([this, &view](bool inverted) {
+    const auto& device = view.session->device_preference_key_;
+    if (config_center_->SetWheelInverted(device, inverted) != 0) {
+      view.window->set_invert_wheel(config_center_->IsWheelInverted(device));
+      view.window->set_sensitivity_error(UiText(localization::Literal(
+          "保存失败，请重试", localization_language_index_)));
+      return;
+    }
+    for (auto& [_, other] : ui_->streams) {
+      if (other.session->device_preference_key_ != device) continue;
+      other.window->set_invert_wheel(inverted);
+      other.window->set_sensitivity_error("");
+    }
+  });
+#ifdef _WIN32
+  stream->set_global_keyboard_hook_visible(true);
+  stream->set_global_keyboard_hook(config_center_->IsGlobalKeyboardHookEnabled());
+  stream->on_save_global_keyboard_hook([this, &view](bool enabled) {
+    if (config_center_->SetGlobalKeyboardHook(enabled) != 0) {
+      view.window->set_global_keyboard_hook(config_center_->IsGlobalKeyboardHookEnabled());
+      view.window->set_sensitivity_error(UiText(localization::Literal(
+          "保存失败，请重试", localization_language_index_)));
+      return;
+    }
+    for (auto& [_, other] : ui_->streams) {
+      other.window->set_global_keyboard_hook(enabled);
+      other.window->set_sensitivity_error("");
+    }
+  });
+#endif
   stream->set_swap_macos_ctrl_cmd(config_center_->IsSwapMacosCtrlCmd());
   stream->on_save_swap_macos_ctrl_cmd([this, &view](bool enabled) {
     auto& window = view.window;
@@ -3236,7 +3599,8 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       return;
     }
     window->set_sensitivity_error("");
-    SyncMacosModifierSwapSetting();
+    for (auto& [_, other] : ui_->streams)
+      other.window->set_swap_macos_ctrl_cmd(enabled);
   });
   stream->on_dismiss_remote_update([&view] {
     std::lock_guard lock(view.session->remote_version_mutex_);
@@ -3250,6 +3614,8 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       if (microphone_target_ == props) StopMicrophone();
       props->stream_window_open_ = false;
     } else if (FindRemoteSession(props->remote_id_) == props) {
+      if (view.window->get_disconnect_lock_pending()) return;
+      if (view.window->invoke_load_disconnect_lock() && TryRequestDisconnectLock(view)) return;
       DisconnectSession(props->remote_id_);
     }
   };
@@ -3286,10 +3652,13 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (slot >= kMaxResolutionDisplays || view.display_windows.contains(slot)) return;
     if (slot == session->selected_display_) {
       const int next = view.tab_displays[tab == 0 ? 1 : tab - 1];
-      if (!SwitchStreamDisplay(view, next)) return;
+      // Keep the current tab until the replacement actually delivers video.
+      if (SwitchStreamDisplay(view, next)) view.detach_after_switch.emplace(slot, next);
+      return;
     }
     auto frame = session->display_windows_.Open(
         slot, std::atomic_load_explicit(&video_frame_wakeup_, std::memory_order_acquire));
+    if (!frame) return;
     auto& display = view.display_windows.try_emplace(slot, std::move(frame)).first->second;
     BindDisplayWindowInput(view, slot);
     SyncStreamDisplayTabs(view, true);
@@ -3305,47 +3674,50 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       platform::ActivateWaylandWindow(native.wayland_display(), native.wayland_surface(), {});
     }
 #endif
-    SyncDisplayWindows(view);
   });
   stream->on_switch_display([this, &view](int tab) {
     if (tab >= 0 && size_t(tab) < view.tab_displays.size())
       SwitchStreamDisplay(view, view.tab_displays[tab]);
   });
-  const auto send_privacy = [&view](bool relock) {
+  stream->on_send_shortcut([this, &view](slint::SharedString shortcut) {
     const auto& props = view.session;
-    if (!props->peer_ || props->view_only_ || (!relock && !props->control_mouse_) ||
-        props->connection_status_.load() != MiniRtcConnectionStatus::MiniRtcConnectionConnected) return;
-    RemoteAction action{};
-    action.type = ControlType::privacy_command;
+    if (!props->peer_ || props->closing_ || props->view_only_ || !props->control_mouse_ ||
+        view.window->get_modal_visible() || props->connection_status_ != MiniRtcConnectionConnected)
+      return;
+    const std::string_view name(shortcut.data(), shortcut.size());
     {
-      std::lock_guard lock(props->privacy_status_mutex_);
-      const auto& status = props->privacy_status_;
-      const uint64_t now = SDL_GetTicks();
-      const auto controls = GetPrivacyControlState(
-          status, props->privacy_status_received_, props->privacy_command_pending_,
-          now - props->privacy_status_tick_, now - props->privacy_command_tick_);
-      const bool can_lock = props->privacy_status_received_ && status.supported &&
-          now - props->privacy_status_tick_ <= 5000 &&
-          (!props->privacy_command_pending_ || now - props->privacy_command_tick_ >= 15000);
-      if (!props->privacy_desktop_available_ || !(relock ? can_lock : controls.can_toggle)) return;
-      action.pc.flag = relock ? PrivacyCommandFlag::lock
-          : controls.active ? PrivacyCommandFlag::disable : PrivacyCommandFlag::enable;
-      action.pc.block_local_input = true;
-      props->privacy_command_pending_ = true;
-      props->privacy_command_tick_ = now;
-      props->privacy_request_revision_ = status.revision;
+      std::lock_guard lock(props->remote_version_mutex_);
+      if (props->remote_platform_ != HostPlatform::Windows ||
+          (name == "Ctrl+Alt+Del" && props->remote_service_available_ != true))
+        return;
     }
-    const auto message = action.to_json();
-    if (MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
-                              props->control_data_label_.c_str()) != 0) {
-      std::lock_guard lock(props->privacy_status_mutex_);
-      props->privacy_command_pending_ = false;
-      if (!relock) props->privacy_status_received_ = false;
-      LOG_WARN("Privacy command send failed");
+    const auto send = [&](const RemoteAction& action, const std::string& channel) {
+      const auto message = action.to_json();
+      if (MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
+                                      channel.c_str()) == 0) return true;
+      view.window->invoke_show_drop_error(UiText(localization::Literal(
+          "指令发送失败，请重试", localization_language_index_)));
+      return false;
+    };
+    RemoteAction action{};
+    if (name == "Win") {
+      if (privacy_.Snapshot().input_blocked || !AcceptStreamInput(view)) return;
+      // This is an explicit remote Windows key, independent of local modifier swapping.
+      action.type = ControlType::keyboard;
+      action.k = {0x5B, 0x5B, true, KeyFlag::key_down};
+      if (send(action, props->keyboard_label_)) {
+        action.k.flag = KeyFlag::key_up;
+        send(action, props->keyboard_label_);
+      }
+    } else if (name == "Ctrl+Alt+Del" || name == "Win+L") {
+      action.type = ControlType::service_command;
+      action.c.flag = name == "Ctrl+Alt+Del" ? ServiceCommandFlag::send_sas
+                                              : ServiceCommandFlag::lock_workstation;
+      send(action, props->control_data_label_);
     }
-  };
-  stream->on_toggle_privacy([send_privacy] { send_privacy(false); });
-  stream->on_lock_privacy([send_privacy] { send_privacy(true); });
+  });
+  stream->on_toggle_privacy([&view] { view.SendPrivacy(StreamView::PrivacyAction::Toggle); });
+  stream->on_lock_privacy([&view] { view.SendPrivacy(StreamView::PrivacyAction::Relock); });
   stream->on_dismiss_privacy_unlock([&view] {
     std::lock_guard lock(view.session->privacy_status_mutex_);
     view.session->privacy_unlock_notice_ = false;
@@ -3355,24 +3727,14 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (!props->connection_established_) {
       return;
     }
-    const bool view_only = props->control_mouse_;
-    if (controlled_remote_id_ == props->remote_id_ || !gallery_group_control_id_.empty())
-      ReleaseControl();
-    if (view_only) {
-      if (microphone_target_ == props) StopMicrophone();
-      props->clipboard_focused_ = false;
-    }
-    props->view_only_ = view_only;
-    if (view_only) clipboard_.RevokeSessionFileOffers(props->remote_id_);
-    props->control_mouse_ = !view_only;
-    props->enable_mouse_control_ = props->control_mouse_;
+    SetSessionViewOnly(props, props->control_mouse_);
     SetStreamKeyboardFocus(view, true);
   });
   stream->on_change_video_settings([&view](int quality, int frame_rate_index,
                                           int preference) {
     const auto& props = view.session;
     if (!props->peer_ ||
-        props->connection_status_.load() != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+        props->connection_status_.load() != MiniRtcConnectionConnected)
       return;
     RemoteAction action{};
     action.type = ControlType::video_settings;
@@ -3398,7 +3760,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->on_change_remote_resolution([this, &view](int index) {
     const auto& props = view.session;
     if (!props->peer_ || props->closing_ || props->view_only_ || index < 0 ||
-        props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
+        props->connection_status_ != MiniRtcConnectionConnected ||
         view.resolution_choices.display_id != props->selected_display_ ||
         index >= int(view.resolution_choices.modes.size())) return;
     RemoteAction action;
@@ -3443,6 +3805,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     else
       UnmuteRemoteAudio(props);
     SyncAudioPlayback();
+    SaveToolbarPreference(*props, &ToolbarPreferences::audio, props->audio_capture_button_pressed_);
   });
   stream->on_toggle_microphone([this, &view] { ToggleMicrophone(view.session); });
   stream->on_select_file([this, &view] {
@@ -3453,17 +3816,17 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     int x, y;
     std::vector<std::string> paths;
   };
-  stream->window().on_file_dropped(
-      [this, window = slint::ComponentWeakHandle(stream), session = view.session,
-       pending = std::weak_ptr<DropBatch>{}](const slint::SharedString& path) mutable {
+  auto drop = [this, window = slint::ComponentWeakHandle(stream), session = view.session,
+               pending = std::weak_ptr<DropBatch>{}]
+      (std::optional<VideoPoint> position, std::vector<std::string> paths) mutable {
         const auto target = window.lock();
         if (!target || (*target)->get_modal_visible() || (*target)->get_fullscreen_transitioning() ||
             !session->stream_window_open_ || session->view_only_ ||
             session->closing_ ||
-            session->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+            session->connection_status_ != MiniRtcConnectionConnected)
           return;
         const auto& stream = *target;
-        const auto local = FileDropPosition(stream->window());
+        const auto local = position ? position : FileDropPosition(stream->window());
         if (!local) return;
         const float y = local->y - stream->get_video_area_top();
         if (stream->invoke_is_local_control_area(local->x, y)) return;
@@ -3477,39 +3840,51 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
         if (!point) return;
         const auto message = UiText(localization::Literal(
             "无法发送到此位置，请在文件管理器中选择目标目录。", localization_language_index_));
-        int screen_x, screen_y;
-        {
-          std::lock_guard lock(session->remote_version_mutex_);
-          const int index = session->selected_display_;
-          if (index < 0 || index >= static_cast<int>(session->display_info_list_.size())) {
-            stream->invoke_show_drop_error(message);
-            return;
-          }
-          const auto& d = session->display_info_list_[index];
-          if (d.width <= 0 || d.height <= 0) return;
-          screen_x = d.left + std::min(static_cast<int>(point->x * d.width), d.width - 1);
-          screen_y = d.top + std::min(static_cast<int>(point->y * d.height), d.height - 1);
-        }
+        const auto remote = RemoteFilePoint(*session, *point);
+        if (!remote) { stream->invoke_show_drop_error(message); return; }
+        const auto [screen_x, screen_y] = *remote;
         // Winit delivers one event per path. Resolve the destination once for
         // all paths in this native drop, independent of later pointer motion.
         auto batch = pending.lock();
-        if (!batch || batch->x != screen_x || batch->y != screen_y) {
+        if (position || !batch || batch->x != screen_x || batch->y != screen_y) {
           batch = std::make_shared<DropBatch>(DropBatch{screen_x, screen_y, {}});
-          pending = batch;
-          slint::invoke_from_event_loop([this, window, session, batch, message] {
+          if (!position) pending = batch;
+          slint::invoke_from_event_loop([this, window, session, batch, message, position] {
             if (session->closing_ || session->view_only_ || !session->stream_window_open_ || !window.lock() ||
                 FindRemoteSession(session->remote_id_) != session) return;
+#ifdef _WIN32
+            if (position) {
+              const auto target = window.lock();
+              if (!target || !ConfirmWindowsFileDrop((*target)->window().win32_hwnd(),
+                      localization::Literal("发送到远端", localization_language_index_), batch->paths) ||
+                  session->closing_ || session->view_only_ || !session->stream_window_open_ ||
+                  session->connection_status_ != MiniRtcConnectionConnected ||
+                  FindRemoteSession(session->remote_id_) != session) return;
+            }
+#endif
             const auto error = [window, message] {
               slint::invoke_from_event_loop([window, message] {
                 if (const auto target = window.lock()) (*target)->invoke_show_drop_error(message);
               });
             };
             if (!transfers_.CopyToPoint(session->remote_id_, std::move(batch->paths),
-                                                  batch->x, batch->y, error)) error();
+                                        batch->x, batch->y, error)) error();
           });
         }
-        batch->paths.emplace_back(std::string(path));
-      });
+        for (auto& path : paths) batch->paths.emplace_back(std::move(path));
+      };
+  stream->window().on_file_dropped([drop](const slint::SharedString& path) mutable {
+    drop(std::nullopt, {std::string(path)});
+  });
+#ifdef _WIN32
+  view.windows_file_drop = [window = slint::ComponentWeakHandle(stream), drop]
+      (POINT point, std::vector<std::string> paths) mutable {
+    if (const auto target = window.lock()) {
+      const auto scale = (*target)->window().scale_factor();
+      if (scale > 0) drop(VideoPoint{point.x / scale, point.y / scale}, std::move(paths));
+    }
+  };
+#endif
 #endif
   stream->on_toggle_stats([&view] {
     view.session->net_traffic_stats_button_pressed_ =
@@ -3528,27 +3903,18 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
 #endif
     EndSensitivityCapture(view);
     view.sensitivity_capture = StreamView::SensitivityCapture::Ready;
-    auto& stream = view.window;
     view.ObserveWindowState();
-    const bool enter_fullscreen = !stream->get_fullscreen_enabled();
-#if !defined(__APPLE__)
-    stream->set_fullscreen_enabled(enter_fullscreen);
-#endif
-    auto& window = stream->window();
-    window.request_redraw();
-#if defined(_WIN32)
-    if (!enter_fullscreen)
-      stream->set_fullscreen_top_padding(view.windows_fullscreen.Update(window.win32_hwnd(), false));
-#endif
-    window.set_fullscreen(enter_fullscreen);
-#if defined(_WIN32)
-    if (enter_fullscreen)
-      stream->set_fullscreen_top_padding(view.windows_fullscreen.Update(window.win32_hwnd(), true));
-#endif
-#if defined(__APPLE__)
-    NotifyVideoFrameReady(*view.session);
-#endif
+    const bool fullscreen = !view.window->get_fullscreen_enabled();
+    SetStreamFullscreen(view, fullscreen);
+    SaveToolbarPreference(*view.session, &ToolbarPreferences::fullscreen, fullscreen);
   });
+  stream->on_load_disconnect_lock([this, &view] {
+    return remote_display_settings_.GetToolbarPreferences(view.session->device_preference_key_).lock_remote;
+  });
+  stream->on_save_disconnect_lock([this, &view](bool enabled) {
+    SaveToolbarPreference(*view.session, &ToolbarPreferences::lock_remote, enabled);
+  });
+  stream->on_lock_and_disconnect([this, &view] { TryRequestDisconnectLock(view); });
   stream->on_disconnect([this, &view] {
     if (FindRemoteSession(view.session->remote_id_) == view.session)
       DisconnectSession(view.session->remote_id_);
@@ -3557,6 +3923,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
                                         slint::PointerEventKind kind, float x,
                                         float y) {
     if (kind == slint::PointerEventKind::Cancel) {
+#ifndef __OHOS__
+      view.file_drag.reset();
+#endif
       // Pointer capture can end while the same window still owns the keyboard.
       if (ui_->input_display < 0 && ui_->gallery_control_id.empty() &&
           controlled_remote_id_ == view.session->remote_id_) {
@@ -3567,6 +3936,11 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     const auto mouse_button = static_cast<int>(button);
     const bool relative = view.window->get_game_mouse_active();
     const bool accepted = AcceptStreamInput(view);
+#ifndef __OHOS__
+    const auto drag_position = view.sensitivity_capture == StreamView::SensitivityCapture::Active
+        ? view.sensitivity_motion.Position() : VideoPoint{x, y};
+    if (accepted && HandleFileDrag(view, mouse_button, static_cast<int>(kind), drag_position)) return;
+#endif
     bool send = false;
     if (accepted && relative) {
       send = kind != slint::PointerEventKind::Move && FlushGameMouseMotion(view);
@@ -3579,6 +3953,19 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (send) {
       SendPointerInput(mouse_button, static_cast<int>(kind), x, y,
                        view.window->get_pointer_shift(), relative);
+#ifndef __OHOS__
+      if (kind == slint::PointerEventKind::Down && button == slint::PointerEventButton::Left &&
+          !relative && !view.window->get_game_mode_enabled() && ui_->pressed_mouse_buttons.size() == 1 &&
+          ui_->pressed_mouse_buttons.count(mouse_button) && transfers_.SupportsDragSources(view.session->remote_id_) &&
+          SupportsFolderHitTesting() && CanUseGlobalPointerPosition()) {
+        if (auto origin = RemoteFilePoint(*view.session, {ui_->pointer_x, ui_->pointer_y})) {
+          view.file_drag = std::make_shared<StreamView::FileDrag>();
+          view.file_drag->origin = *origin;
+          view.file_drag->press = drag_position;
+          keyboard_.TakeEscapePress();
+        }
+      }
+#endif
     }
     // A down over a letterbox or an inactive window never starts a remote drag.
     if (kind == slint::PointerEventKind::Down &&
@@ -3599,6 +3986,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   });
   stream->on_key_input([this, &view](slint::SharedString text, bool pressed,
                               bool control, bool alt, bool shift, bool meta) {
+#ifndef __OHOS__
+    if (pressed && text == slint::platform::key_codes::Escape) CancelFileDrag(view, true);
+#endif
     if (!AcceptStreamInput(view) || !UpdateStreamKeyboardCapture(view)) return;
     SendKeyInput(std::string(text), pressed, control, alt, shift, meta);
   });
@@ -3628,6 +4018,7 @@ void GuiApplication::Tick() {
   if (ui_) {
     ui_->session_end.Start();  // Retry a transient native-window creation failure.
     if (ui_->session_end.Ending()) exit_ = true;
+    if (ui_->session_end.ConsumeResume()) devices_.OnSystemResume();
   }
 #endif
   if (exit_) {
@@ -3653,7 +4044,7 @@ void GuiApplication::Tick() {
   }
   PollDiagnosticExport();
 #ifdef _WIN32
-  PollReceiveFolderDialog();
+  PollWindowsPathDialog();
   TickLocalHost();
 #endif
   TickLan();
@@ -3773,11 +4164,14 @@ void GuiApplication::Tick() {
                                ? std::string("ConnectionFailed")
                                : lan_error_;
   lan_dialog->set_lan_message(UiText(lan_message));
-  PollUpdateCheck();
   HandleSessionCleanup();
   HandlePasswordChangeResult();
   HandleCredentialRecovery();
-  if (!peer_ && (managed_host_frontend_ || IdConnectionsAllowed())) {
+  TickServerSwitch();
+#if CROSSDESK_HAS_DEVICE_CLI
+  TickDeviceCli();
+#endif
+  if (!HasRegistration() && (managed_host_frontend_ || IdConnectionsAllowed())) {
     signal_connection_indicator_.Reset();
     CreateConnectionPeer();
   }
@@ -3814,6 +4208,7 @@ void GuiApplication::Tick() {
     } else if (event.type == SDL_EVENT_AUDIO_DEVICE_ADDED) {
       RefreshVbCableEndpoint();
       if (event.adevice.recording) session_microphone_defaults_.Refresh();
+      else RecoverVbCablePlaybackDefaults();
 #endif
     } else if (event.type == SDL_EVENT_AUDIO_DEVICE_REMOVED) {
 #ifdef _WIN32
@@ -3833,6 +4228,8 @@ void GuiApplication::Tick() {
 #endif
     }
   }
+  // Focus can change before the clipboard notification from the other app.
+  SyncGalleryInputFocus();
   clipboard_.HandleLocalUpdate(clipboard_update);
   clipboard_.ApplyPendingRemoteText();
   ProcessAutomationRequests();
@@ -3842,6 +4239,8 @@ void GuiApplication::Tick() {
       ui_->activation_receiver && ui_->activation_receiver->TakeRequest(&activation_token);
 #ifdef __APPLE__
   if (ui_->tray) {
+    // Winit has finished ordering pre-existing windows by the first Slint tick.
+    ui_->tray->CreatePendingStatusItem();
     const auto reopen = ui_->tray->TakeReopenRequest();
     if (reopen == MacTray::ReopenRequest::MainWindow) activation_requested = true;
     if (reopen == MacTray::ReopenRequest::Dock && !activation_requested)
@@ -3884,7 +4283,7 @@ void GuiApplication::Tick() {
 #endif
   if (ui_->login_launch_tray.pending()) {
     bool tray_ready_now = false;
-#if _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     tray_ready_now = ui_->tray && ui_->tray->IsReady();
 #endif
     const auto poll_time = std::chrono::steady_clock::now();
@@ -3918,9 +4317,10 @@ void GuiApplication::Tick() {
       }
     }
   }
-  if (need_to_rejoin_ && now - last_rejoin_check_time_ >= 1s) {
+  if (now - last_rejoin_check_time_ >= 1s) {
     last_rejoin_check_time_ = now;
-    HandlePendingRejoins();
+    PollPendingIdJoins();
+    if (need_to_rejoin_) HandlePendingRejoins();
   }
 
 #ifdef __APPLE__
@@ -3962,23 +4362,52 @@ void GuiApplication::Tick() {
   SyncStreamKeyboardFocus();
 #endif
   auto* focused_stream = focus_on_stream_window_ ? FindStreamView(controlled_remote_id_) : nullptr;
-  if (focused_stream) UpdateStreamKeyboardCapture(*focused_stream);
+#ifdef _WIN32
+  // Another window may receive the up after taking mouse capture without
+  // changing keyboard focus. Repair only buttons confirmed physically up.
+  using Button = slint::PointerEventButton;
+  const auto recover_release = [&](Button button, int vk) {
+    const int id = static_cast<int>(button);
+    if (!ui_->pressed_mouse_buttons.count(id) || GetCapture() ||
+        GetAsyncKeyState(vk) < 0 || !IsDesktopReceivingInput(GetThreadDesktop(GetCurrentThreadId())))
+      return;
+    const bool main_stream = focused_stream && ui_->input_display < 0;
+    FlushPointerMove();
+    ReleasePressedMouseButtons(main_stream && focused_stream->window->get_game_mouse_active(), id);
+    if (main_stream) focused_stream->window->invoke_set_remote_button(button, false);
+  };
+  if (!ui_->pressed_mouse_buttons.empty()) {
+    recover_release(Button::Right, GetSystemMetrics(SM_SWAPBUTTON) ? VK_LBUTTON : VK_RBUTTON);
+    recover_release(Button::Back, VK_XBUTTON1);
+    recover_release(Button::Forward, VK_XBUTTON2);
+  }
+#endif
+  if (focused_stream) {
+    UpdateStreamKeyboardCapture(*focused_stream);
+#ifndef __OHOS__
+    const auto& drag = focused_stream->file_drag;
+    if (drag && ((drag->drop_target.valid() && now >= drag->release_deadline) ||
+        (focused_stream->sensitivity_capture != StreamView::SensitivityCapture::Active &&
+         keyboard_.TakeEscapePress()))) CancelFileDrag(*focused_stream, true);
+#endif
+  }
   if (devices_.TakeFullscreenToggle() && focused_stream && ui_->gallery_control_id.empty()) {
     if (ui_->input_display < 0) {
       focused_stream->window->invoke_toggle_fullscreen();
     } else {
-      auto& window = focused_stream->display_windows.at(ui_->input_display).window->window();
-      window.set_fullscreen(!window.is_fullscreen());
+      focused_stream->display_windows.at(ui_->input_display).window->invoke_toggle_fullscreen();
     }
   }
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   devices_.SetKeyboardLayoutMode(start_keyboard_capturer_ ? CurrentKeyboardLayoutMode()
                                                          : KeyboardLayoutMode::Physical);
 #endif
-  devices_.UpdateInteractions(WindowFullscreenKeyDown());
+  keyboard_.FlushPendingPaste();
+  devices_.UpdateInteractions(WindowFullscreenKeyDown(),
+                              !ui_->gallery_control_id.empty() && !controlled_remote_id_.empty() &&
+                                  !ui_->gallery_transition.Active());
   if (devices_.TakeLocalMuteFailure())
     ui_->main->set_offline_warning(UiText(localization::mute_local_audio_failed[localization_language_index_]));
-  if (!ui_->gallery_control_id.empty()) keyboard_.SendHeartbeat(false);
   ShareLocalCursorState();
 
   CloseDisconnectedSessions();
@@ -4014,6 +4443,9 @@ void GuiApplication::Tick() {
   }
   SyncClipboardNotification();
   SyncFileTransferNotifications();
+  // Process queued connection requests and transfer updates before deciding
+  // whether an automatic installation can start or commit on this tick.
+  PollUpdateCheck();
 #if defined(__APPLE__)
   // Native hide/show may complete after its callback. Re-evaluate after all
   // session windows have been synchronized, including the last session close.
@@ -4022,7 +4454,35 @@ void GuiApplication::Tick() {
   UpdateTickInterval();
 }
 
+#if CROSSDESK_HAS_UPDATER
+bool GuiApplication::IdleForUpdate() {
+  if (exit_ || server_switching_ || lan_connecting_ || show_connection_status_window_ ||
+      !ui_->batch_operations.empty() || ui_->transfers_pending || ui_->file_dialog_open ||
+      ui_->diagnostic_export.valid() || !session_cleanup_tasks_.empty() ||
+      !controller_cleanup_tasks_.empty() || connection_peer_cleanup_.valid() ||
+      SessionWorkPending()) return false;
+  for (const auto& window : {ui_->main, ui_->wall}) {
+    if (window->get_settings_open() || window->get_update_confirm_open() ||
+        window->get_connection_dialog_open() || window->get_lan_open()) return false;
+  }
+  {
+    std::shared_lock lock(connection_status_mutex_);
+    for (const auto& [_, status] : connection_status_)
+      if (status == MiniRtcConnectionGathering) return false;
+  }
+#ifdef _WIN32
+  // The background host can own a connection that has no GUI mirror yet.
+  if (managed_host_frontend_ &&
+      (!local_host_ || !local_host_->Connected() || !local_status_deadline_ ||
+       !local_host_status_.values.value("update_idle", false))) return false;
+#endif
+  const auto clipboard = clipboard_.NotificationSnapshot();
+  return !clipboard || clipboard->transfer.status != file_transfer::ReceiveStatus::Receiving;
+}
+#endif
+
 void GuiApplication::PollUpdateCheck() {
+  const bool checked = update_checker_->Poll();
 #if CROSSDESK_HAS_UPDATER
   if (updater_) {
     // The event loop is running and initialization has completed.
@@ -4031,35 +4491,74 @@ void GuiApplication::PollUpdateCheck() {
       updater_->ConfirmStartup();
       startup_confirmed = true;
     }
-    if (updater_->Poll()) {
+    const auto& latest = update_checker_->latest();
+    const bool can_install = update_checker_->update_available() && latest &&
+        updater_->Available(latest->update_envelope, latest->version);
+    const bool install = updater::Controller::kSupportsIdleInstall && can_install &&
+        config_center_->AutoInstallUpdates() &&
+        (update_checker_->status() == UpdateChecker::Status::Available ||
+         updater_->installing_when_idle());
+    const bool scheduled = updater_->ScheduleAutomatic(
+        can_install ? &latest->update_envelope : nullptr,
+        {config_center_->AutoDownloadUpdates(), install, install && IdleForUpdate(),
+         ui_->main->get_update_confirm_open() || ui_->wall->get_update_confirm_open()},
+        [this] { return config_center_->GetUpdateProxy(); });
+    bool allow_commit = true;
+#ifdef _WIN32
+    // Wait for the service host to observe the maintenance lock. It cannot
+    // take new connections while the GUI exits and Windows requests UAC.
+    if (updater_->installing_when_idle() && managed_host_frontend_)
+      allow_commit = local_host_status_.values.value("update_maintenance", false);
+#endif
+    if (updater_->Poll(allow_commit)) {
       exit_ = true;
+      BeginShutdown();
       return;
     }
-    const auto& latest = update_checker_->latest();
-    const bool can_install = latest && updater_->Available(latest->update_envelope);
+    const bool retrying = updater_->state() == updater::Controller::State::WaitingToRetry;
     const bool failed = updater_->state() == updater::Controller::State::Failed;
     const int language = localization::detail::ClampLanguageIndex(localization_language_index_);
+    const int progress = updater_->progress();
+    auto download_state = ui::UpdateDownloadState::Idle;
     std::string status;
-    if (updater_->busy()) {
+    if (updater_->downloading_in_background() ||
+        (updater_->installing_when_idle() && updater_->state() == updater::Controller::State::Downloading)) {
+      download_state = ui::UpdateDownloadState::Downloading;
+      status = localization::update_downloading[language] + " " + std::to_string(progress) + "%";
+    } else if (updater_->busy()) {
       status = localization::update_preparing[language];
       if (updater_->state() == updater::Controller::State::Downloading)
-        status += " " + std::to_string(updater_->progress()) + "%";
+        status += " " + std::to_string(progress) + "%";
+    } else if (updater_->state() == updater::Controller::State::Downloaded && can_install) {
+      // Receiving 100% of the bytes is not sufficient. The worker must have
+      // verified and published the package before offering installation.
+      download_state = ui::UpdateDownloadState::Downloaded;
+      status = localization::update_downloaded[language];
+      if (scheduled) status += " " + localization::auto_install_updates_hint[language];
+    } else if (scheduled) {
+      status = localization::auto_install_updates_hint[language];
+    } else if (retrying) {
+      status = localization::update_download_retry[language] + "\n" + updater_->error();
     } else if (failed) {
       status = (can_install ? localization::update_install_failed[language]
                             : localization::update_install_failed_manual[language]) +
                "\n" + updater_->error();
     }
     for (const auto& main : {ui_->main, ui_->wall}) {
+      if (checked && (!can_install || ui_->confirming_update != latest->update_envelope))
+        main->set_update_confirm_open(false);
+      main->set_update_download_progress(progress);
+      main->set_update_download_state(download_state);
       main->set_update_install_available(can_install);
       main->set_update_install_busy(updater_->busy());
-      main->set_update_install_failed(failed);
+      main->set_update_install_failed(failed || retrying);
       main->set_update_install_status(UiText(status));
     }
   }
 #endif
   // The first tick runs after show()/event-loop startup. Poll never waits for
   // networking and all application/model changes remain on this UI thread.
-  if (!update_checker_->Poll() ||
+  if (!checked ||
       (update_checker_->status() != UpdateChecker::Status::Available &&
        update_checker_->status() != UpdateChecker::Status::UpToDate)) {
     return;
@@ -4096,8 +4595,8 @@ void GuiApplication::ShareLocalCursorState() {
     std::shared_lock lock(connection_status_mutex_);
     connected_controllers.reserve(connection_status_.size());
     for (const auto& [remote_id, status] : connection_status_) {
-      if (managed_host_frontend_ && remote_id.rfind("lan/", 0) != 0) continue;
-      if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      if (UsesHostMirror(remote_id)) continue;
+      if (status == MiniRtcConnectionConnected) {
         const auto epoch = controller_connection_epochs_.find(remote_id);
         if (epoch != controller_connection_epochs_.end())
           connected_controllers.push_back({remote_id, epoch->second,
@@ -4293,7 +4792,139 @@ void GuiApplication::ShareLocalCursorState() {
   }
 }
 
+void GuiApplication::ManageInvite(bool direct, const std::string& operation, int minutes, int uses) {
+  if (operation == "issue" &&
+      (!TemporaryPassword::ValidDuration(minutes) || !TemporaryPassword::ValidUses(uses))) return;
+  if (operation != "issue" && operation != "revoke" && operation != "status") return;
+  if (direct) {
+    if (!LanAvailable()) return;
+    try {
+      if (operation == "revoke") lan_->RevokeInvite();
+      else if (operation == "issue") lan_->IssueInvite(minutes, uses);
+    } catch (const std::exception&) {
+      ui_->main->set_invite_dialog_open(false);
+      offline_warning_text_ = localization::Literal("临时密码操作失败，请确认连接正常且服务支持临时密码。",
+                                                    localization_language_index_);
+      show_offline_warning_window_ = true;
+    }
+    return;
+  }
+  if (!IdConnectionsAllowed() || !HasRegistration() || !signal_connected_) return;
+  auto& state = cloud_invite_;
+  const auto& action = operation;
+  nlohmann::json request{{"type", "device_invite"}, {"action", action}};
+  {
+    std::lock_guard lock(state.mutex);
+    if (!state.request.empty() && state.action != "status") return;
+    if (state.device != client_id_ || state.host != params_.signal_server_ip ||
+        state.port != params_.signal_server_port) return;
+    state.action = action;
+    state.request = CreatePasswordChangeRequestId(++state.sequence);
+    state.sent = TemporaryPassword::Clock::now();
+    state.wall_sent = TemporaryPassword::WallClock::now();
+    request["request_id"] = state.request;
+    if (action == "revoke") request["invite_id"] = state.active.id;
+    if (action == "issue") {
+      // Older servers already support these two reusable durations.
+      if (uses == 1 && minutes == 10) {
+        request["mode"] = "once";
+      } else if (uses != TemporaryPassword::unlimited) {
+        // A distinct mode makes older servers reject unsupported quotas.
+        request["mode"] = "limited";
+        request["max_uses"] = uses;
+        request["duration_minutes"] = minutes;
+      } else if (minutes == 5 || minutes == 10)
+        request["mode"] = minutes == 5 ? "five" : "ten";
+      else {
+        request["mode"] = "timed";
+        request["duration_minutes"] = minutes;
+      }
+    }
+  }
+  const auto wire = request.dump();
+  if (SendRegistrationMessage(wire.data(), wire.size()) != 0) {
+    std::lock_guard lock(state.mutex);
+    state.request.clear();
+    state.error = action != "status";
+  }
+}
+
+void GuiApplication::SyncTemporaryPassword() {
+  const auto& main = ui_->main;
+  const bool online = IdConnectionsAllowed() && HasRegistration() && signal_connected_ && client_id_[0];
+  const bool direct = main->get_lan_mode();
+  TemporaryPassword invite;
+  bool pending = false;
+  bool query_status = false;
+  if (online && !invite_was_online_) refresh_cloud_invite_ = true;
+  invite_was_online_ = online;
+  {
+    auto& state = cloud_invite_;
+    std::lock_guard lock(state.mutex);
+    if (state.device != client_id_ || state.host != params_.signal_server_ip ||
+        state.port != params_.signal_server_port) {
+      state.device = client_id_;
+      state.host = params_.signal_server_ip;
+      state.port = params_.signal_server_port;
+      state.active = {};
+      state.request.clear();
+      state.error = false;
+      refresh_cloud_invite_ = true;
+    }
+    if (!state.request.empty() && (!online || TemporaryPassword::Clock::now() - state.sent > std::chrono::seconds(10))) {
+      state.error = state.action != "status";
+      if (state.error) refresh_cloud_invite_ = true;
+      state.request.clear();
+    }
+    if (state.error) {
+      main->set_invite_dialog_open(false);
+      offline_warning_text_ = localization::Literal("临时密码操作失败，请确认连接正常且服务支持临时密码。",
+                                                    localization_language_index_);
+      show_offline_warning_window_ = true;
+      state.error = false;
+    }
+    if (!state.active.Remaining()) state.active = {};
+    // Keep a reconnect refresh queued until any issue or revoke has finished.
+    query_status = online && state.request.empty() && refresh_cloud_invite_.exchange(false);
+    if (!online || query_status) state.confirmed = false;
+    if (!direct) {
+      invite = state.active;
+      pending = !state.request.empty() && state.action != "status";
+      if (!state.confirmed) invite.code.clear();
+    }
+  }
+  if (query_status) ManageInvite(false, "status");
+  if (direct && lan_) invite = lan_->invite();
+  const int seconds = invite.Remaining();
+  const bool available = direct ? LanAvailable() && lan_->listening() : online;
+  main->set_invite_available(available);
+  if (!available) main->set_invite_dialog_open(false);
+  main->set_invite_pending(pending);
+  main->set_invite_id(UiText(seconds ? invite.id : ""));
+  const std::string display = seconds && invite.code.size() == 8
+      ? invite.code.substr(0, 4) + "-" + invite.code.substr(4) : "";
+  main->set_invite_code(UiText(display));
+  if (seconds) {
+    const auto tr = [this](const char* key) { return localization::Literal(key, localization_language_index_); };
+    auto status = tr("可重复");
+    if (invite.remaining_uses > 0) {
+      status = tr("剩余 {0} 次");
+      const auto placeholder = status.find("{0}");
+      if (placeholder != std::string::npos)
+        status.replace(placeholder, 3, std::to_string(invite.remaining_uses));
+    }
+    main->set_invite_status(UiText(status));
+    char time[24];
+    if (seconds >= 3600)
+      std::snprintf(time, sizeof(time), "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    else
+      std::snprintf(time, sizeof(time), "%02d:%02d", seconds / 60, seconds % 60);
+    main->set_invite_countdown(UiText(time));
+  }
+}
+
 bool GuiApplication::RequestPasswordChange(const std::string &password) {
+  if (server_switching_) return false;
   if (!IdConnectionsAllowed()) return false;
 #ifdef _WIN32
   if (managed_host_frontend_) {
@@ -4323,7 +4954,13 @@ bool GuiApplication::RequestPasswordChange(const std::string &password) {
     return false;
   }
 
-  if (!peer_ || !signal_connected_) {
+  if (!HasRegistration() || !signal_connected_) {
+#if CROSSDESK_HAS_DEVICE_CLI
+    if (device_operation_ == device_cli::Operation::Password) {
+      FinishDeviceCommand(device_cli::Code::Offline);
+      return true;
+    }
+#endif
     offline_warning_text_ =
         localization::signal_disconnected[localization_language_index_];
     show_offline_warning_window_ = true;
@@ -4366,6 +5003,12 @@ bool GuiApplication::RequestPasswordChange(const std::string &password) {
     pending_password_change_request_id_.clear();
     pending_local_password_.clear();
     password_change_error_.clear();
+#if CROSSDESK_HAS_DEVICE_CLI
+    if (device_operation_ == device_cli::Operation::Password) {
+      FinishDeviceCommand(device_cli::Code::Storage);
+      return true;
+    }
+#endif
     offline_warning_text_ = localization::failed[localization_language_index_];
     show_offline_warning_window_ = true;
     LOG_ERROR("Could not durably stage password change");
@@ -4377,19 +5020,26 @@ bool GuiApplication::RequestPasswordChange(const std::string &password) {
                                 {"request_id", request_id},
                                 {"new_password", password}};
   const std::string message = request.dump();
-  if (PeerSendSignalMessage(peer_, message.data(), message.size()) != 0) {
+  if (SendRegistrationMessage(message.data(), message.size()) != 0) {
     {
       std::lock_guard<std::mutex> lock(password_change_mutex_);
       password_change_pending_ = false;
       pending_password_change_request_id_.clear();
       pending_local_password_.clear();
-      offline_warning_text_ =
-          localization::signal_disconnected[localization_language_index_];
-      show_offline_warning_window_ = true;
     }
-    if (!settings_.ClearPendingPasswordChange()) {
+    const bool cleared = settings_.ClearPendingPasswordChange();
+    if (!cleared) {
       LOG_WARN("Could not clear unsent pending password change");
     }
+#if CROSSDESK_HAS_DEVICE_CLI
+    if (device_operation_ == device_cli::Operation::Password) {
+      FinishDeviceCommand(cleared ? device_cli::Code::Offline : device_cli::Code::Storage);
+      return true;
+    }
+#endif
+    offline_warning_text_ =
+        localization::signal_disconnected[localization_language_index_];
+    show_offline_warning_window_ = true;
     notify("console_password_send_failed");
   } else {
     notify("console_password_submitted");
@@ -4444,18 +5094,30 @@ void GuiApplication::HandlePasswordChangeResult() {
         LOG_WARN("Could not clear rejected pending password change");
       }
     }
-    offline_warning_text_ = localization::failed[localization_language_index_];
-    if (!error.empty()) {
-      offline_warning_text_ += ": " + error;
+#if CROSSDESK_HAS_DEVICE_CLI
+    if (device_operation_ == device_cli::Operation::Password) {
+      FinishDeviceCommand(uncertain ? device_cli::Code::Timeout : device_cli::Code::Rejected);
+    } else
+#endif
+    {
+      offline_warning_text_ = localization::failed[localization_language_index_];
+      if (!error.empty()) {
+        offline_warning_text_ += ": " + error;
+      }
+      show_offline_warning_window_ = true;
     }
-    show_offline_warning_window_ = true;
-    if (uncertain && peer_) {
+    if (uncertain && HasRegistration()) {
       CloseConnectionPeer();
     }
     return;
   }
 
-  if (!settings_.PromotePendingPasswordChange()) {
+  const bool promoted = settings_.PromotePendingPasswordChange();
+#if CROSSDESK_HAS_DEVICE_CLI
+  if (device_operation_ == device_cli::Operation::Password)
+    FinishDeviceCommand(promoted ? device_cli::Code::Ok : device_cli::Code::Recovery);
+#endif
+  if (!promoted) {
     // The pending credential was persisted before the request was sent, so it
     // remains sufficient for recovery even when promotion cannot be written.
     LOG_WARN("Password changed on server; pending recovery record retained");
@@ -4465,7 +5127,7 @@ void GuiApplication::HandlePasswordChangeResult() {
 #if defined(__linux__) && !defined(__OHOS__)
   HeadlessConsole::Instance().NotifyKey("console_password_confirmed");
 #endif
-  if (peer_) {
+  if (HasRegistration()) {
     CloseConnectionPeer();
   }
 }
@@ -4491,7 +5153,7 @@ void GuiApplication::HandleCredentialRecovery() {
         self_hosted ? config_center_->GetSignalServerPort() : config_center_->GetDefaultSignalServerPort(),
         &request_id);
     const auto at = identity.find('@');
-    if (!peer_ || !signal_connected_ || at == std::string::npos || request_id.empty() ||
+    if (!HasRegistration() || !signal_connected_ || at == std::string::npos || request_id.empty() ||
         identity.substr(0, at) != client_id_) return;
     const auto password = identity.substr(at + 1);
     {
@@ -4509,7 +5171,7 @@ void GuiApplication::HandleCredentialRecovery() {
     }
     const auto message = nlohmann::json{{"type", "change_password"},
         {"request_id", request_id}, {"new_password", password}}.dump();
-    if (PeerSendSignalMessage(peer_, message.data(), message.size()) != 0) {
+    if (SendRegistrationMessage(message.data(), message.size()) != 0) {
       std::lock_guard lock(password_change_mutex_);
       password_change_result_ready_ = true;
       password_change_result_uncertain_ = true;
@@ -4520,7 +5182,7 @@ void GuiApplication::HandleCredentialRecovery() {
 
   if (action == CredentialRecoveryAction::RetryActive) {
     LOG_INFO("Pending credential was not accepted; retrying active credential");
-    if (peer_) {
+    if (HasRegistration()) {
       CloseConnectionPeer();
     }
     return;
@@ -4580,8 +5242,12 @@ void GuiApplication::UpdateLocalization() {
   ui_localization::ApplyStreamWindowStrings(ui_->wall, language);
   for (auto& [_, view] : ui_->streams) {
     ui_localization::ApplyStreamWindowStrings(view.window, language);
-    for (auto& [slot, display] : view.display_windows)
+    for (auto& [slot, display] : view.display_windows) {
       ui_localization::ApplyStreamWindowStrings(display.window, language);
+#if defined(__APPLE__)
+      display.titlebar_ready = false;
+#endif
+    }
   }
   for (auto& [_, browser] : ui_->file_browsers)
     browser->UpdateActionLabels(language);
@@ -4596,8 +5262,8 @@ void GuiApplication::SyncAnnouncements() {
   const auto request = announcements_.TakePendingRequest();
   if (!request.is_null()) {
     const auto payload = request.dump();
-    if (!IdConnectionsAllowed() || !peer_ ||
-        PeerSendSignalMessage(peer_, payload.data(), payload.size()) != 0)
+    if (!IdConnectionsAllowed() || !HasRegistration() ||
+        SendRegistrationMessage(payload.data(), payload.size()) != 0)
       announcements_.Failed(request["request_id"]);
   }
   if (ui_->announcement_version == announcements_.Version()) return;
@@ -4651,9 +5317,12 @@ void GuiApplication::SyncMainWindow() {
   if (!ui_) {
     return;
   }
+  SyncTemporaryPassword();
   SyncAnnouncements();
 #if _WIN32
   ConfigureWindowsWindowIcons(ui_->main->window().win32_hwnd());
+  ConfigureWindowsNativeTitlebar(ui_->main);
+  ConfigureWindowsNativeTitlebar(ui_->wall);
 #endif
 #if defined(__APPLE__)
   if (ui_->main_native_titlebar_attempts > 0) {
@@ -4674,8 +5343,9 @@ void GuiApplication::SyncMainWindow() {
     ui_->main->invoke_reset_remote_id();
     re_enter_remote_id_ = false;
   }
-  ui_->main->set_local_id(UiText(FormatPeerId(client_id_)));
-  ui_->main->set_local_password(password_saved_);
+  SyncServerControls();
+  ui_->main->set_local_id(server_switching_ ? slint::SharedString{} : UiText(FormatPeerId(client_id_)));
+  ui_->main->set_local_password(server_switching_ ? "" : password_saved_);
   ui_->main->set_password_visible(show_password_);
   {
     std::lock_guard<std::mutex> lock(password_change_mutex_);
@@ -4683,12 +5353,18 @@ void GuiApplication::SyncMainWindow() {
   }
   SyncIpOnlyPolicyUi();
   const bool signal_online = IdConnectionsAllowed() && signal_connected_.load();
+  auto time_status = network_time_;
   bool server_restarting = signal_status_ == MiniRtcSignalServerRestarting;
 #ifdef _WIN32
   auto host_presence = ui::HostPresence::Unused;
   if (managed_host_frontend_) {
     const bool host_attached = local_host_ && local_host_->Connected() && local_host_status_.values.contains("online");
     const auto online = host_attached ? std::optional<bool>(signal_online) : service_host_online_;
+    if (host_attached && !signal_online) {
+      const auto host_time = static_cast<NetworkTimeStatus>(local_host_status_.values.value("network_time", 0));
+      if (host_time == NetworkTimeStatus::Pending || host_time == NetworkTimeStatus::Retry)
+        time_status = host_time;
+    }
     if (!host_attached) server_restarting = online && !*online && service_host_restarting_;
     host_presence = !online ? ui::HostPresence::Checking
                             : *online ? ui::HostPresence::Online : ui::HostPresence::Offline;
@@ -4696,6 +5372,11 @@ void GuiApplication::SyncMainWindow() {
 #endif
   const bool identity_rejected = CanRegisterDevice();
   const bool signal_reconnecting = signal_connection_indicator_.Update(signal_online);
+  slint::SharedString time_message;
+  if (time_status == NetworkTimeStatus::Pending)
+    time_message = UiText(localization::roughtime_pending[localization_language_index_]);
+  else if (time_status == NetworkTimeStatus::Retry)
+    time_message = UiText(localization::roughtime_retry[localization_language_index_]);
   for (const auto& main : {ui_->main, ui_->wall}) {
 #if defined(__OHOS__)
     // Only the operating system owns this setting. Never bind it to the local
@@ -4711,12 +5392,13 @@ void GuiApplication::SyncMainWindow() {
 #ifdef _WIN32
     main->set_host_presence(host_presence);
 #endif
+    main->set_network_time_status(time_message);
     main->set_signal_connected(signal_online);
     main->set_identity_rejected(identity_rejected);
     main->set_signal_reconnecting(signal_reconnecting);
     main->set_server_restarting(IdConnectionsAllowed() && server_restarting);
     main->set_signal_tls_error(signal_status_ ==
-                                    MiniRtcSignalStatus::MiniRtcSignalTlsCertError);
+                                    MiniRtcSignalTlsCertError);
     main->set_update_available(update_available_);
     {
       // The release this build reports may not exist in our own repository
@@ -4750,11 +5432,17 @@ void GuiApplication::SyncMainWindow() {
     main->set_latest_version(UiText(latest_version_));
     main->set_release_name(UiText(release_name_));
     main->set_release_date(UiText(release_date_));
-    main->set_settings_session_active(HasActiveSession());
+    main->set_settings_session_active(HasActiveSession() || server_switching_);
   }
   if (show_offline_warning_window_) {
     ui_->main->set_offline_warning(UiText(offline_warning_text_));
     show_offline_warning_window_ = false;
+  }
+  if (password_save_warning_) {
+    const auto window = ui_->Window(ui_->wall->window().is_visible());
+    if (window->get_offline_warning().empty() && password_save_warning_.exchange(false))
+      window->set_offline_warning(UiText(localization::Literal(
+          "无法保存密码，请检查系统凭据库后重试。", localization_language_index_)));
   }
 
   // Keep this filter separate from DeskHub's current group, keyed by name so
@@ -4768,7 +5456,7 @@ void GuiApplication::SyncMainWindow() {
   const bool lan_mode = ui_->main->get_lan_mode();
   const bool incoming = ui_->main->get_recent_incoming();
   int recent_group_index = 0;
-  if (!lan_mode && ui_->recent_group_filter) {
+  if (ui_->recent_group_filter) {
     if (ui_->recent_group_filter->empty()) recent_group_index = 1;
     else {
       const auto found = std::find(ui_->gallery.groups.begin(),
@@ -4811,7 +5499,7 @@ void GuiApplication::SyncMainWindow() {
   }
   const auto is_connected = [this](const std::string& id) {
     const auto props = FindRemoteSession(id);
-    return props && props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+    return props && props->connection_status_ == MiniRtcConnectionConnected &&
            !props->closing_;
   };
   const auto preview_size = ui_->recent_preview_resolution.Update(
@@ -4828,7 +5516,7 @@ void GuiApplication::SyncMainWindow() {
   const auto matches_view = [&](const Thumbnail::RecentConnection& connection) {
     const bool is_lan = connection.incoming_lan || !connection.lan.address.empty();
     return lan_mode == is_lan && incoming == !connection.controller_id.empty() &&
-           (incoming || lan_mode ||
+           (incoming ||
             ui_->gallery.MatchesGroup(connection.remote_id, ui_->recent_group_filter));
   };
   std::ostringstream signature_builder;
@@ -4869,6 +5557,15 @@ void GuiApplication::SyncMainWindow() {
     item.remote_id = UiText(connection.remote_id);
     item.host_name = UiText(connection.remote_host_name);
     item.display_name = UiText(settings_.RecentConnectionDisplayName(connection));
+    // Count UTF-8 leading bytes to keep the last eight code points of a long name.
+    const char* const name_begin = item.display_name.begin();
+    const char* suffix = item.display_name.end();
+    int suffix_length = 0;
+    while (suffix != name_begin && suffix_length < 8) {
+      --suffix;
+      if ((static_cast<unsigned char>(*suffix) & 0xC0) != 0x80) ++suffix_length;
+    }
+    if (suffix != name_begin) item.name_suffix = suffix;
     item.platform = UiText(HostPlatformName(connection.platform));
     item.lan = lan_mode;
     item.incoming = incoming;
@@ -4918,11 +5615,15 @@ void GuiApplication::SyncMainWindow() {
 
 void GuiApplication::SyncConnectionDialog() {
   const bool gallery_dialog = !ui_->gallery_auth_id.empty();
-  const auto props = show_connection_status_window_
-      ? FindRemoteSession(gallery_dialog ? ui_->gallery_auth_id : connection_dialog_target_)
-      : nullptr;
-  if (!props || props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
-    if (props) ui_->gallery_auth_id.clear();
+  const auto& id = gallery_dialog ? ui_->gallery_auth_id : connection_dialog_target_;
+  const auto props = FindRemoteSession(id);
+  const bool waiting_cleanup = pending_reconnects_.count(id);
+  const auto cleanup_error = reconnect_errors_.find(id);
+  const char* error = cleanup_error != reconnect_errors_.end() ? cleanup_error->second.message
+                                                              : props ? props->join_error_ : nullptr;
+  if (!show_connection_status_window_ || (!props && !waiting_cleanup && !error) ||
+      (props && props->connection_status_ == MiniRtcConnectionConnected)) {
+    if (props && props->connection_status_ == MiniRtcConnectionConnected) ui_->gallery_auth_id.clear();
     show_connection_status_window_ = false;
     for (const auto& window : {ui_->main, ui_->wall}) {
       window->set_connection_pending(false);
@@ -4932,39 +5633,44 @@ void GuiApplication::SyncConnectionDialog() {
     return;
   }
 
-  if (ui_->connection_dialog_gallery != gallery_dialog ||
-      ui_->connection_dialog_remote_id != props->remote_id_)
+  if (ui_->connection_dialog_gallery != gallery_dialog || ui_->connection_dialog_remote_id != id)
     ui_->connection_password_initialized = false;
   ui_->connection_dialog_gallery = gallery_dialog;
-  ui_->connection_dialog_remote_id = props->remote_id_;
+  ui_->connection_dialog_remote_id = id;
   auto& dialog = ui_->Window(gallery_dialog);
   auto& other = ui_->Window(!gallery_dialog);
   other->set_connection_pending(false);
   other->set_connection_dialog_open(false);
-  const MiniRtcConnectionStatus status = props->connection_status_.load();
-  const auto auth = props->connection_auth_.Get();
-  const bool password_required = auth.password_required ||
-      (status == MiniRtcConnectionStatus::MiniRtcConnectionIncorrectPassword && auth.validating);
-  const bool pending = !password_required &&
-      (status == MiniRtcConnectionStatus::MiniRtcConnectionConnecting || status == MiniRtcConnectionStatus::MiniRtcConnectionGathering);
+  const auto status = props ? props->connection_status_.load() : MiniRtcConnectionClosed;
+  const auto auth = props ? props->connection_auth_.Get() : ConnectionAuthState::Snapshot{};
+  const bool password_required = !waiting_cleanup && !error && (auth.password_required ||
+      (status == MiniRtcConnectionIncorrectPassword && auth.validating));
+  const bool pending = waiting_cleanup || (!error && !password_required &&
+      (status == MiniRtcConnectionConnecting || status == MiniRtcConnectionGathering));
   std::string text;
-  if (password_required) {
+  if (waiting_cleanup) {
+    text = localization::Literal("正在清理上一次连接…", localization_language_index_);
+  } else if (error) {
+    text = localization::Literal(error, localization_language_index_);
+  } else if (password_required) {
     text = auth.validating
                ? localization::validate_password[localization_language_index_]
            : auth.incorrect_password
                ? localization::reinput_password[localization_language_index_]
-               : localization::input_password[localization_language_index_];
+               : localization::Literal("请输入对方的固定密码或临时密码", localization_language_index_);
   } else if (auth.unresponsive) {
     text = localization::join_unresponsive[localization_language_index_];
+  } else if (pending && props->join_handed_off_) {
+    text = localization::p2p_connecting[localization_language_index_];
   } else if (pending && auth.checking_delivery) {
     text = localization::join_checking[localization_language_index_];
   } else if (pending && auth.received) {
     text = localization::join_received[localization_language_index_];
-  } else if (auth.error == MiniRtcJoinFailureKind::Throttled) {
+  } else if (auth.error == MiniRtcJoinFailureKindThrottled) {
     text = localization::connection_auth_throttled[localization_language_index_];
-  } else if (auth.error == MiniRtcJoinFailureKind::Busy) {
+  } else if (auth.error == MiniRtcJoinFailureKindBusy) {
     text = localization::connection_service_busy[localization_language_index_];
-  } else if (auth.error == MiniRtcJoinFailureKind::NotAuthenticated) {
+  } else if (auth.error == MiniRtcJoinFailureKindNotAuthenticated) {
     text = localization::connection_not_authenticated[localization_language_index_];
   } else {
     text = props->lan_session_ && !props->lan_session_->error.empty()
@@ -4983,7 +5689,9 @@ void GuiApplication::SyncConnectionDialog() {
   dialog->set_connection_status_text(UiText(text));
   dialog->set_connection_pending(pending);
   dialog->set_connection_password_required(password_required);
-  dialog->set_connection_validating(auth.validating);
+  dialog->set_connection_validating(password_required && auth.validating);
+  dialog->set_connection_retry_label(error && !waiting_cleanup
+      ? UiText(localization::Literal("重试", localization_language_index_)) : slint::SharedString{});
   if (password_required && !auth.validating &&
       !ui_->connection_password_initialized) {
     dialog->set_connection_password(props->remote_password_);
@@ -5109,7 +5817,7 @@ void GuiApplication::SyncXWaylandWindowActivation() {
   ui_->main->set_window_active(title == "CrossDesk");
   const bool wall_active = title == std::string(ui_->wall->get_window_title());
   ui_->wall->set_window_active(wall_active);
-  if (!wall_active && !ui_->gallery_control_id.empty()) ReleaseControl();
+  SyncGalleryInputFocus();
   for (auto& [_, view] : ui_->streams) {
     const bool active = view.Visible() && title == std::string(view.window->get_session_title());
     view.window->set_window_active(active);
@@ -5166,8 +5874,11 @@ void GuiApplication::SetStreamKeyboardFocus(StreamView& view, bool focused, int 
     }
     return;
   }
-  if (focus_on_stream_window_ && owns_input) return;
-  if (!controlled_remote_id_.empty()) ReleaseControl();
+  if (focus_on_stream_window_ && owns_input) {
+    RestoreClipboardFocus(*props);
+    return;
+  }
+  if (!controlled_remote_id_.empty() || !ui_->gallery_control_id.empty()) ReleaseControl();
   if (!props->display_input_supported_ && props->peer_ &&
       (display || props->legacy_display_input_.Target() >= 0) &&
       !props->legacy_display_input_.Select(props->peer_, display ? slot : props->selected_display_.load()))
@@ -5181,6 +5892,16 @@ void GuiApplication::SetStreamKeyboardFocus(StreamView& view, bool focused, int 
   devices_.SetKeyboardCaptureFilter(target);
   if (display) display->on_keyboard_pointer_inside(target);
   else view.window->on_keyboard_pointer_inside(target);
+#ifdef _WIN32
+  // A repeat or release can reach Slint before the first native capture tick.
+  const auto inherited = [this](slint::SharedString text) {
+    if (keyboard_capturer_is_started_) return false;
+    const int key = SlintKeyToWindowsVk(std::string(text));
+    return !IsKeyboardModifier(key) && !keyboard_.HasWindowPress(key);
+  };
+  if (display) display->on_ignore_inherited_key(inherited);
+  else view.window->on_ignore_inherited_key(inherited);
+#endif
 #endif
   UpdateStreamKeyboardCapture(view);
 #if defined(__linux__) && !defined(__OHOS__)
@@ -5194,13 +5915,31 @@ void GuiApplication::SetStreamKeyboardFocus(StreamView& view, bool focused, int 
     }
   }
 #endif
+  CaptureClipboard(props, RemoteSession::ClipboardTarget::Stream);
+}
+
+void GuiApplication::CaptureClipboard(const std::shared_ptr<RemoteSession>& viewer,
+                                      RemoteSession::ClipboardTarget target) {
   {
     std::unique_lock lock(remote_sessions_mutex_);
     for (const auto& [_, session] : remote_sessions_)
-      session->last_focused_stream_ = session == props;
-    props->clipboard_focused_ = props->control_mouse_;
+      session->clipboard_target_ = session == viewer ? target : RemoteSession::ClipboardTarget::Inactive;
+    viewer->clipboard_focused_ = viewer->control_mouse_;
   }
-  if (props->control_mouse_) clipboard_.HandleLocalUpdate();
+  clipboard_.SetInputCaptured(viewer->control_mouse_ ? viewer : nullptr);
+  if (viewer->control_mouse_) clipboard_.HandleLocalUpdate();
+}
+
+void GuiApplication::RestoreClipboardFocus(RemoteSession& session) {
+  // A disconnect can clear clipboard focus between two UI ticks without
+  // changing which window owns input.
+  if (!session.control_mouse_ || session.view_only_ || session.clipboard_focused_) return;
+  {
+    std::unique_lock lock(remote_sessions_mutex_);
+    if (session.closing_ || session.connection_status_ != MiniRtcConnectionConnected) return;
+    session.clipboard_focused_ = true;
+  }
+  clipboard_.HandleLocalUpdate();
 }
 
 bool GuiApplication::UpdateStreamKeyboardCapture(StreamView& view) {
@@ -5213,6 +5952,9 @@ bool GuiApplication::UpdateStreamKeyboardCapture(StreamView& view) {
     devices_.StopKeyboardCapturer();
     keyboard_.ForceReleasePressedKeys();
   }
+#ifdef __APPLE__
+  if (capture && !keyboard_.MacRelayActive()) devices_.UpdateMacRelayTarget(true);
+#endif
   return capture;
 }
 
@@ -5248,20 +5990,49 @@ bool GuiApplication::WindowFullscreenKeyDown() {
 #endif
 }
 
+bool GuiApplication::SyncGalleryInputFocus() {
+  if (ui_->gallery_control_id.empty() || ui_->releasing_input) return false;
+  bool focused = ui_->gallery_video_focused;
+#if defined(__APPLE__)
+  focused = focused && IsGalleryWindowActive();
+#elif defined(_WIN32)
+  focused = focused && GetForegroundWindow() == ui_->wall->window().win32_hwnd();
+#elif defined(__OHOS__)
+  focused = focused && IsHarmonyWindowActive(ui_->wall->window());
+#elif defined(__linux__)
+  focused = focused && ui_->wall->get_window_active();
+#endif
+  // The selection survives an app switch. Only the foreground video owns
+  // input, and group control always requires an explicit new takeover.
+  if (!focused) {
+    if (!gallery_group_control_id_.empty()) ReleaseControl();
+    else if (!controlled_remote_id_.empty()) ReleaseInput();
+    return false;
+  }
+  if (ui_->gallery_transition.Active()) return false;
+  if (controlled_remote_id_.empty()) {
+    auto viewer = FindRemoteSession(ui_->gallery_control_id);
+    if (!viewer || viewer->closing_ || viewer->view_only_ || !viewer->control_mouse_ ||
+        viewer->clipboard_target_ != RemoteSession::ClipboardTarget::Gallery ||
+        viewer->connection_status_ != MiniRtcConnectionConnected) {
+      ReleaseControl();
+      return false;
+    }
+    controlled_remote_id_ = viewer->remote_id_;
+#if defined(__linux__) && !defined(__OHOS__)
+    keyboard_.SetWaylandSurface(ui_->wall->window().wayland_surface());
+#endif
+    clipboard_.SetInputCaptured(viewer);
+    RestoreClipboardFocus(*viewer);
+  }
+  return !controlled_remote_id_.empty() && controlled_remote_id_ == ui_->gallery_control_id;
+}
+
 void GuiApplication::SyncStreamKeyboardFocus() {
 #if defined(__OHOS__)
   ui_->main->set_window_active(IsHarmonyWindowActive(ui_->main->window()));
   ui_->wall->set_window_active(IsHarmonyWindowActive(ui_->wall->window()));
 #endif
-  if (!ui_->gallery_control_id.empty()) {
-#if defined(__APPLE__)
-    if (!IsGalleryWindowActive()) ReleaseControl();
-#elif defined(_WIN32)
-    if (GetForegroundWindow() != ui_->wall->window().win32_hwnd()) ReleaseControl();
-#elif defined(__OHOS__)
-    if (!IsHarmonyWindowActive(ui_->wall->window())) ReleaseControl();
-#endif
-  }
   for (auto& [_, view] : ui_->streams) {
 #if defined(__OHOS__)
     view.window->set_window_active(IsHarmonyWindowActive(view.window->window()));
@@ -5281,17 +6052,9 @@ void GuiApplication::SyncStreamCursor(StreamView& view) {
   auto& stream = view.window;
   const auto& props = view.session;
   HostPlatform platform;
-  int cursor_space_width = 0;
-  int cursor_space_height = 0;
   {
     std::lock_guard lock(props->remote_version_mutex_);
     platform = props->remote_platform_;
-    const auto& displays = props->display_info_list_;
-    if (props->selected_display_ >= 0 &&
-        props->selected_display_ < static_cast<int>(displays.size())) {
-      cursor_space_width = displays[props->selected_display_].width;
-      cursor_space_height = displays[props->selected_display_].height;
-    }
   }
   const bool use_remote_cursor = config_center_->UseRemoteCursor();
   auto shape = RemoteCursorShape::default_cursor;
@@ -5336,22 +6099,17 @@ void GuiApplication::SyncStreamCursor(StreamView& view) {
   }
   stream->set_remote_cursor_frame_width(frame_width);
   stream->set_remote_cursor_frame_height(frame_height);
-  stream->set_remote_cursor_scale_factor(
-      bitmap ? std::max(bitmap->scale_factor, 0.01f) : 1.0f);
-  stream->set_remote_cursor_display_width(cursor_space_width);
-  stream->set_remote_cursor_display_height(cursor_space_height);
 
   if (bitmap && bitmap != view.stream_cursor_pixels.lock()) {
     const auto* texture = view.cursor_textures.Find(id);
     if (!texture || texture->pixels.lock() != bitmap) {
-      slint::SharedPixelBuffer<slint::Rgba8Pixel> pixels(bitmap->width, bitmap->height);
-      std::memcpy(pixels.begin(), bitmap->rgba.data(), bitmap->rgba.size());
-      view.cursor_textures.Insert(id, {bitmap, slint::Image(std::move(pixels))});
+      view.cursor_textures.Insert(id, MakeCursorTexture(bitmap));
       texture = view.cursor_textures.Find(id);
     } else {
       view.cursor_textures.Touch(id);
     }
     stream->set_remote_cursor_image(texture->image);
+    stream->set_remote_cursor_bitmap_scale(texture->bitmap_scale);
     stream->set_remote_cursor_image_width(bitmap->width);
     stream->set_remote_cursor_image_height(bitmap->height);
     stream->set_remote_cursor_hotspot_x(bitmap->hotspot_x);
@@ -5362,12 +6120,12 @@ void GuiApplication::SyncStreamCursor(StreamView& view) {
     view.stream_cursor_pixels.reset();
   }
   stream->set_remote_cursor_use_bitmap(bool(bitmap));
+  const auto host = HostCursorPositionFor(state, bool(bitmap));
   const auto host_position = [&](int slot, bool separate) {
     ui::HostCursorPosition position{};
-    position.valid = separate && !suppressed && state.position_valid && state.display_id == slot && state.visible &&
-        (state.render_mode == CursorRenderMode::separate || state.render_mode == CursorRenderMode::legacy);
-    position.x = state.x + (bitmap ? 0 : state.visual_offset_x);
-    position.y = state.y + (bitmap ? 0 : state.visual_offset_y);
+    position.valid = separate && !suppressed && slot >= 0 && host.display_id == slot;
+    position.x = host.x;
+    position.y = host.y;
     return position;
   };
   const auto& legacy = props->legacy_display_input_;
@@ -5387,11 +6145,11 @@ void GuiApplication::SyncStreamCursor(StreamView& view) {
     if (separate && bitmap) {
       if (display.cursor_pixels.lock() != bitmap) {
         window->set_remote_cursor_image(stream->get_remote_cursor_image());
+        window->set_remote_cursor_bitmap_scale(stream->get_remote_cursor_bitmap_scale());
+        window->set_remote_cursor_hotspot_x(bitmap->hotspot_x);
+        window->set_remote_cursor_hotspot_y(bitmap->hotspot_y);
         display.cursor_pixels = bitmap;
       }
-      window->set_remote_cursor_hotspot_x(bitmap->hotspot_x);
-      window->set_remote_cursor_hotspot_y(bitmap->hotspot_y);
-      window->set_remote_cursor_scale_factor(std::max(0.01f, bitmap->scale_factor));
     } else if (window->get_remote_cursor_image().size().width > 0) {
       window->set_remote_cursor_image({});
       display.cursor_pixels.reset();
@@ -5432,6 +6190,7 @@ void GuiApplication::SyncStreamWindows() {
 
 void GuiApplication::InitializeStreamWindow(StreamView& view) {
   auto& stream = view.window;
+  ui_theme::Apply(stream, config_center_->GetThemePreference());
   // A DeskHub preview starts without input. Opening its control window
   // promotes it to interactive use unless the user chose view-only mode.
   if (view.session->wall_managed_ && !view.session->view_only_) {
@@ -5453,10 +6212,10 @@ void GuiApplication::InitializeStreamWindow(StreamView& view) {
   }
 #if defined(__linux__) && !defined(__OHOS__)
   stream->window().set_xdg_app_id("crossdesk-remote-control");
-  stream->set_custom_titlebar(ui_->main->get_custom_titlebar());
+  ui_->ConfigureLinuxTitlebar(stream, use_x11_custom_titlebar_);
 #endif
 #if defined(_WIN32)
-  stream->set_windows_titlebar(true);
+  InitializeWindowsStreamTitlebar(stream);
   stream->set_fullscreen_shortcut_label("Ctrl+Alt+F");
 #elif defined(__APPLE__)
   stream->set_fullscreen_shortcut_label("Globe+F");
@@ -5491,19 +6250,40 @@ void GuiApplication::InitializeStreamWindow(StreamView& view) {
   if (stream->get_custom_titlebar()) view.normal_size.height += kStreamTitlebarLogicalHeight;
   if (auto saved = config_center_->GetStreamWindowSize(view.session->device_preference_key_))
     view.normal_size = *saved;
+  // Windows waits for the native frame to fit the saved size to the monitor's work area.
+#if !defined(_WIN32)
   stream->window().set_size(slint::LogicalSize({
       static_cast<float>(view.normal_size.width), static_cast<float>(view.normal_size.height)}));
+#endif
+}
+
+void GuiApplication::SetStreamFullscreen(StreamView& view, bool fullscreen) {
+  auto& stream = view.window;
+#if !defined(__APPLE__)
+  stream->set_fullscreen_enabled(fullscreen);
+#endif
+  auto& window = stream->window();
+  window.request_redraw();
+#if defined(_WIN32)
+  view.windows_fullscreen.Set(*stream, fullscreen);
+#else
+  window.set_fullscreen(fullscreen);
+#endif
+#if defined(__APPLE__)
+  NotifyVideoFrameReady(*view.session);
+#endif
 }
 
 void GuiApplication::SyncSessionUnlock(StreamView& view) {
   using unlock::Step;
   auto& state = view.session->unlock_;
-  std::shared_ptr<unlock::Secret> automatic;
-  bool prompt = false, linux_host = false;
+  std::shared_ptr<unlock::Password> automatic;
+  bool prompt = false, linux_host = false, allow_blank = false, confirm_blank = false;
   std::string confirm_account, notice;
   {
     std::lock_guard lock(state.mutex);
     linux_host = state.offer.IsLinux();
+    allow_blank = state.offer.allow_blank;
     if (!view.session->CanPromptForSessionUnlock() ||
         ((state.step == Step::loading || state.step == Step::prompt || state.step == Step::submitted) &&
           unlock::Clock::now() >= state.deadline)) {
@@ -5514,8 +6294,8 @@ void GuiApplication::SyncSessionUnlock(StreamView& view) {
       state.step = Step::loading;
       view.lookup_nonce = state.offer.nonce;
       const auto history = view.session->history_store_->UnlockHistoryKey(view.session->DeviceRecordId());
-      std::packaged_task<std::shared_ptr<unlock::SavedPassword>()> task([history, target = state.target] {
-        return unlock::LookupPassword(history, target);
+      std::packaged_task<std::shared_ptr<unlock::SavedPassword>()> task([history, target = state.target, allow_blank] {
+        return unlock::LookupPassword(history, target, allow_blank);
       });
       view.unlock_lookup = task.get_future();
       std::thread(std::move(task)).detach();
@@ -5525,15 +6305,16 @@ void GuiApplication::SyncSessionUnlock(StreamView& view) {
       if (state.step == Step::loading && state.offer.nonce == view.lookup_nonce) {
         state.step = Step::prompt;
         state.saved = std::move(value);
-        if (!state.saved->confirm && !state.saved->password.text.empty()) {
-          automatic = std::make_shared<unlock::Secret>();
+        if (!state.saved->confirm && state.saved->password.HasValue()) {
+          automatic = std::make_shared<unlock::Password>();
           automatic->text = state.saved->password.text;
+          automatic->blank = state.saved->password.blank;
         }
       }
     }
     if (state.step == Step::accepted || state.step == Step::rejected) {
       const bool accepted = state.step == Step::accepted;
-      if (state.saved && (state.to_save || !state.saved->password.text.empty())) {
+      if (state.saved && (state.to_save || state.saved->password.HasValue())) {
         std::packaged_task<bool()> task([saved = state.saved, value = std::move(state.to_save), accepted] {
           return unlock::FinishPassword(*saved, accepted, value.get());
         });
@@ -5549,6 +6330,7 @@ void GuiApplication::SyncSessionUnlock(StreamView& view) {
         !view.unlock_saved.get()) state.notice = "无法保存密码，请检查系统凭据库后重试。";
     prompt = state.step == Step::prompt && !automatic;
     if (prompt && state.saved && state.saved->confirm) {
+      confirm_blank = state.saved->password.blank;
       const auto& account = state.offer.account;
       confirm_account = linux_host ? account.substr(account.find(':', 6) + 1) : account;
     }
@@ -5560,6 +6342,8 @@ void GuiApplication::SyncSessionUnlock(StreamView& view) {
   if (prompt || !notice.empty()) {
     window->set_session_unlock_confirm_label(UiText(localization::Literal(linux_host ? "确认使用已填写的密码解锁此 Linux 账号" : "确认使用已填写的密码解锁此 Windows 账号", localization_language_index_)));
     window->set_session_unlock_password_label(UiText(localization::Literal(linux_host ? "Linux 账号密码" : "Windows 账号密码", localization_language_index_)));
+    window->set_session_unlock_blank_label(allow_blank ?
+        UiText(localization::Literal("此账号未设置密码", localization_language_index_)) : slint::SharedString{});
     window->set_session_unlock_pin_label(linux_host ? slint::SharedString{} :
         UiText(localization::Literal("在 Windows 登录界面使用 PIN", localization_language_index_)));
     window->set_session_unlock_title(UiText(localization::Literal(linux_host ? "远端 Linux 已锁屏" : "远端 Windows 已锁屏", localization_language_index_)));
@@ -5569,24 +6353,35 @@ void GuiApplication::SyncSessionUnlock(StreamView& view) {
   window->set_session_unlock_notice(notice.empty() ? slint::SharedString{} :
       UiText(localization::Literal(notice.c_str(), localization_language_index_)));
   window->set_session_unlock_confirm_account(UiText(confirm_account));
+  window->set_session_unlock_confirm_blank(confirm_blank);
   window->set_session_unlock_prompt(prompt);
 }
 
 void GuiApplication::BindDisplayWindowInput(StreamView& view, int slot) {
   auto& display = view.display_windows.at(slot);
   auto& window = display.window;
-#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
+  ui_theme::Apply(window, config_center_->GetThemePreference());
+  RegisterFontAwesome(window->window());
   window->set_show_display_tab(true);
   ui_localization::ApplyStreamWindowStrings(window, localization_language_index_);
+  window->on_toggle_fullscreen([&display] {
+    auto& native = display.window->window();
+#if defined(__APPLE__)
+    ToggleMacDisplayWindowFullscreen(native.appkit_view());
+#else
+    native.set_fullscreen(!native.is_fullscreen());
 #endif
+  });
 #if defined(_WIN32)
-  window->set_windows_titlebar(true);
+  InitializeWindowsStreamTitlebar(window);
 #elif defined(__linux__) && !defined(__OHOS__)
   window->window().set_xdg_app_id("crossdesk-remote-control");
-  window->set_custom_titlebar(view.window->get_custom_titlebar());
+  ui_->ConfigureLinuxTitlebar(window, use_x11_custom_titlebar_);
   window->on_stream_title_drag([&display](int phase, float x, float y) {
     DragWindow(display.window, phase, x, y, display.drag);
   });
+#endif
+#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
   window->on_minimize_stream_window([&display] { display.window->window().set_minimized(true); });
   window->on_toggle_maximize_stream_window([&display] {
     auto& native = display.window->window();
@@ -5650,16 +6445,9 @@ bool GuiApplication::SwitchStreamDisplay(StreamView& view, int slot) {
     if (send(props->peer_, message.data(), message.size(), channel.c_str()) != 0) return false;
   }
   LOG_DEBUG("Requested display {} for {} on {}", slot + 1, props->remote_id_, channel);
-  props->received_display_ = -1;
-  props->selected_display_ = slot;
+  view.detach_after_switch.reset();
+  props->display_windows_.Request(slot);
   props->first_frame_retry_ = {};
-  view.resolution_choices = {};
-  view.window->global<ui::RemoteCursor>().invoke_reset();
-  if (controlled_remote_id_ == props->remote_id_) ui_->pointer_motion = {};
-  {
-    std::lock_guard lock(props->remote_cursor_state_mutex_);
-    props->cursor_presentation_ = {};
-  }
   return true;
 }
 
@@ -5673,10 +6461,34 @@ void GuiApplication::SyncDisplayWindows(StreamView& view) {
     legacy_input.Reset();
   if (reset) {
     view.subscribed_displays.clear();
+    view.detach_after_switch.reset();
     if (view.display_windows.empty()) session.display_windows_.Reset();
   }
-  if (view.display_windows.empty() && view.subscribed_displays.empty() && legacy_input.Target() < 0) return;
   const auto now = std::chrono::steady_clock::now();
+  const auto selection = session.display_windows_.Poll(now);
+  if (session.selected_display_ != selection.current) {
+    if (controlled_remote_id_ == session.remote_id_ && ui_->input_display < 0)
+      ReleasePressedInput();
+    session.selected_display_ = selection.current;
+    view.resolution_choices = {};
+    view.window->global<ui::RemoteCursor>().invoke_reset();
+    std::lock_guard lock(session.remote_cursor_state_mutex_);
+    session.cursor_presentation_ = {};
+  }
+  if (view.detach_after_switch && selection.pending < 0) {
+    const auto [slot, replacement] = *view.detach_after_switch;
+    view.detach_after_switch.reset();
+    const auto tab = std::find(view.tab_displays.begin(), view.tab_displays.end(), slot);
+    if (available && replacement == selection.current && tab != view.tab_displays.end())
+      view.window->invoke_open_display_window(int(tab - view.tab_displays.begin()));
+  }
+  if (view.display_windows.empty() && view.subscribed_displays.empty() && legacy_input.Target() < 0) return;
+  bool physical_displays_off;
+  {
+    std::lock_guard lock(session.privacy_status_mutex_);
+    physical_displays_off = session.privacy_status_received_ &&
+        session.privacy_status_.physical_displays_off && SDL_GetTicks() - session.privacy_status_tick_ <= 5000;
+  }
   size_t count;
   {
     std::lock_guard lock(session.remote_version_mutex_);
@@ -5698,15 +6510,18 @@ void GuiApplication::SyncDisplayWindows(StreamView& view) {
       continue;
     }
     ++it;
-#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
     auto& native = display.window->window();
-    display.window->set_window_maximized(native.is_maximized());
+#if defined(__APPLE__)
+    display.window->set_fullscreen_enabled(IsStreamWindowFullscreen(native.appkit_view()));
+#else
     display.window->set_fullscreen_enabled(native.is_fullscreen());
+    display.window->set_window_maximized(native.is_maximized());
+#endif
 #if defined(_WIN32)
     if (display.window->get_windows_titlebar() && native.win32_hwnd() &&
         !ConfigureWindowsStreamTitlebar(display.window))
       display.window->set_windows_titlebar(false);
-#endif
+    if (!display.window->get_windows_titlebar()) ConfigureWindowsNativeTitlebar(display.window);
 #endif
     auto& frame = *display.frame;
     const bool visible = !display.window->window().is_minimized();
@@ -5717,8 +6532,16 @@ void GuiApplication::SyncDisplayWindows(StreamView& view) {
       display.first_frame_retry = {};
     }
     if (visible && (display.presenter.EnsureAttached() || !was_visible)) frame.MarkDirty();
+    if (!physical_displays_off && !display.window->get_display_off_text().empty()) {
+      display.visible_since = now;
+      display.first_frame_retry = {};
+      display.window->set_status(UiText(localization::receiving_screen[localization_language_index_]));
+    }
+    display.window->set_display_off_text(physical_displays_off
+        ? UiText(localization::Literal("隐私屏已关闭实体显示器，请在主窗口查看桌面。", localization_language_index_))
+        : slint::SharedString{});
     display.window->set_control_enabled(visible &&
-        session.control_mouse_ && !session.view_only_ && display.window->get_status().empty() &&
+        session.control_mouse_ && !session.view_only_ && display.window->get_display_status().empty() &&
         display.window->get_has_frame());
     const bool owns_input = controlled_remote_id_ == session.remote_id_ &&
         ui_->gallery_control_id.empty() && ui_->input_display == slot && focus_on_stream_window_;
@@ -5736,25 +6559,28 @@ void GuiApplication::SyncDisplayWindows(StreamView& view) {
     if (!lock) continue;
     const auto updated = frame.updated;
     lock.unlock();
-    const bool waiting = updated < display.visible_since || !display.window->get_has_frame();
-    if (display.first_frame_retry.Due(waiting, now))
+    const bool stalled = now - updated > std::chrono::seconds(4);
+    const bool waiting = updated < display.visible_since || !display.window->get_has_frame() || stalled;
+    const bool paused = session.preview_subscription_supported_ && session.preview_requested_.fps == 0;
+    if (display.first_frame_retry.Due(waiting && !physical_displays_off && !paused, now))
       RequestDisplayKeyFrame(session, slot);
-    if (now - updated > std::chrono::seconds(4)) {
+    if (stalled) {
       display.window->set_status(UiText(localization::receiving_screen[localization_language_index_]));
     }
   }
   if (legacy_input.Target() >= 0 && session.peer_) {
     const bool owns_input = controlled_remote_id_ == session.remote_id_ && ui_->gallery_control_id.empty();
     const int target = owns_input && ui_->input_display >= 0 && session.control_mouse_ && !session.view_only_
-        ? ui_->input_display : selected;
+        ? ui_->input_display : selection.pending >= 0 ? selection.pending : selected;
     legacy_input.Select(session.peer_, target);
     if (!session.control_mouse_ || session.view_only_) legacy_input.DiscardPending();
     legacy_input.Flush(session.peer_);
     if (view.display_windows.empty() && legacy_input.Ready()) legacy_input.Reset();
   }
-  // The old host's primary capture follows input focus. Keep the main
-  // window's video subscribed when a detached screen becomes that capture.
-  if (!session.display_input_supported_ && !requested.empty() && view.Visible() &&
+  // Another controller can move the shared capture at any time. Pin our
+  // visible main view even if every detached window is minimized. The host
+  // skips independent capture of whichever slot it is already broadcasting.
+  if (!view.display_windows.empty() && view.Visible() &&
       selected >= 0 && selected < int(count) && selected < kMaxResolutionDisplays)
     requested.insert(std::lower_bound(requested.begin(), requested.end(), selected), selected);
   if (!available) {
@@ -5773,6 +6599,8 @@ void GuiApplication::SyncDisplayWindows(StreamView& view) {
     else
       view.retry_display_subscription = now + std::chrono::milliseconds(250);
   }
+  if (view.display_windows.empty() && view.subscribed_displays.empty())
+    session.display_windows_.Unsubscribed();
 }
 
 void GuiApplication::SyncStreamDisplayTabs(StreamView& view, bool connected) {
@@ -5788,7 +6616,6 @@ void GuiApplication::SyncStreamDisplayTabs(StreamView& view, bool connected) {
     const char* reason = props->display_windows_reported_ ? "设备不支持" : "被控端版本过低，请升级到最新版本。";
     if (!connected || props->closing_) reason = "未连接";
     stream->set_display_window_disabled_hint(UiText(localization::Literal(reason, localization_language_index_)));
-    if (props->selected_display_ >= int(props->display_info_list_.size())) props->selected_display_ = 0;
     display_info = props->display_info_list_;
   }
   displays.reserve(display_info.size());
@@ -5802,20 +6629,19 @@ void GuiApplication::SyncStreamDisplayTabs(StreamView& view, bool connected) {
     auto tab_label = UiText(type + " " + std::to_string(index + 1));
     if (auto detached = view.display_windows.find(int(index)); detached != view.display_windows.end()) {
       auto& window = detached->second.window;
-      window->set_remote_cursor_display_width(display_info[index].width);
-      window->set_remote_cursor_display_height(display_info[index].height);
       auto title = full_name + " — " + stream->get_session_title();
       if (!props->control_mouse_ || props->view_only_)
         title = title + " · " + stream->global<ui::StreamStrings>().get_view_only();
 #if defined(__APPLE__)
-      if (!detached->second.titlebar_ready || window->get_display_title() != title)
+      if (!detached->second.titlebar_ready || window->get_display_title() != title) {
         detached->second.titlebar_ready = ConfigureDetachedDisplayTab(
-            window->window().appkit_view(), std::string(tab_label), std::string(full_name));
+            window->window().appkit_view(), std::string(tab_label), std::string(full_name),
+            std::string(window->global<ui::StreamStrings>().get_fullscreen_window()));
+        window->set_show_display_tab(!detached->second.titlebar_ready);
+      }
 #endif
-#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
       window->set_display_label(tab_label);
       window->set_display_full_name(full_name);
-#endif
       window->set_display_title(title);
       continue;
     }
@@ -5877,6 +6703,8 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
 #if _WIN32
   ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd(),
                                  view.session->remote_id_);
+  ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd());
+  ConfigureWindowsFileDrop(stream->window().win32_hwnd(), view.windows_file_drop);
   ConfigureWindowsWindowIcons(stream->window().win32_hwnd());
 #elif defined(__APPLE__)
   if (view.chrome_attempts > 0) {
@@ -5914,7 +6742,12 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       --view.position_attempts;
     else
       view.position_attempts = 0;
-    if (view.position_attempts == 0) stream->show();
+    if (view.position_attempts == 0) {
+      stream->show();
+      if (remote_display_settings_.GetToolbarPreferences(props->device_preference_key_).fullscreen &&
+          !view.Fullscreen())
+        SetStreamFullscreen(view, true);
+    }
   }
   const bool visible = view.Visible();
   const bool became_visible = visible && !view.was_visible;
@@ -5923,12 +6756,24 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     NotifyVideoFrameReady(*props);
   }
   view.was_visible = visible;
+  std::optional<bool> lock_result;
+  std::optional<bool> lock_policy;
+  bool other_controllers = false;
+  bool lock_pending = false;
   bool remote_update_available = false;
+  std::optional<bool> remote_service_available;
   bool wayland_share_ended = false;
+  std::string remote_version;
   HostPlatform remote_platform = HostPlatform::Unknown;
-  if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+  if (status == MiniRtcConnectionConnected) {
     std::lock_guard lock(props->remote_version_mutex_);
+    lock_policy = props->lock_on_disconnect_;
+    other_controllers = props->other_controllers_connected_;
+    lock_result = props->disconnect_lock_request_.TakeResult();
+    lock_pending = props->disconnect_lock_request_.id != 0;
     remote_platform = props->remote_platform_;
+    remote_service_available = props->remote_service_available_;
+    if (props->net_traffic_stats_button_pressed_) remote_version = props->remote_app_version_;
     wayland_share_ended = props->wayland_share_ended_;
     // Wait for host_info: a version still in transit is not a legacy peer.
     if (props->remote_host_info_received_ && !props->remote_update_dismissed_) {
@@ -5938,11 +6783,23 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
                               *update_checker_->latest()).has_value());
     }
   }
+  stream->set_automatic_disconnect_lock(lock_policy == true);
+  stream->set_manual_disconnect_lock(lock_policy == false && !props->view_only_);
+  stream->set_other_controllers_connected(other_controllers);
+  stream->set_disconnect_lock_pending(lock_pending);
+  if (lock_result == true) {
+    DisconnectSession(props->remote_id_);
+    return;
+  }
+  if (lock_result == false) {
+    stream->set_disconnect_lock_failed(true);
+    stream->invoke_open_disconnect_menu();
+  }
   stream->set_remote_update_visible(remote_update_available);
 #ifndef __OHOS__
   const bool game_mouse_available = visible && props->relative_mouse_supported_ &&
       props->control_mouse_ && !props->view_only_ &&
-      status == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+      status == MiniRtcConnectionConnected;
   stream->set_game_mouse_available(game_mouse_available);
   if (stream->get_game_mode_enabled()) {
     if (game_mouse_available && focus_on_stream_window_ && ui_->input_display < 0 &&
@@ -5954,7 +6811,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (view.sensitivity_capture == StreamView::SensitivityCapture::Active) {
     if (visible && focus_on_stream_window_ && ui_->input_display < 0 && controlled_remote_id_ == props->remote_id_ &&
         ui_->gallery_control_id.empty() && props->control_mouse_ && !props->view_only_ &&
-        status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+        status == MiniRtcConnectionConnected &&
         !stream->get_local_input_active() && !stream->get_fullscreen_transitioning()) {
       FlushSensitivityCapture(view);
     } else {
@@ -5964,14 +6821,15 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
 #endif
   stream->set_swap_macos_ctrl_cmd_visible(
       MacosModifierSwap::AppliesTo(remote_platform));
+  const bool windows_host = remote_platform == HostPlatform::Windows;
+  stream->set_shortcuts_visible(windows_host);
+  stream->set_secure_attention_available(windows_host && remote_service_available == true);
   stream->set_service_warning(UiText(
-      status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
-              remote_platform == HostPlatform::Windows &&
-              GetRemoteUnlockState(*props) == RemoteUnlockState::service_unavailable
+      windows_host && remote_service_available == false
           ? localization::remote_service_unavailable_message[localization_language_index_]
           : std::string{}));
   const auto codecs = props->net_traffic_stats_.LoadVideoCodecs();
-  const bool hevc_timeout = status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+  const bool hevc_timeout = status == MiniRtcConnectionConnected &&
       !codecs.hevc_timeout_stream.empty() &&
       codecs.hevc_timeout_stream == MakeDisplayStreamId(props->selected_display_);
   stream->set_video_warning(UiText(wayland_share_ended
@@ -5979,13 +6837,13 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       : hevc_timeout ? localization::remote_hevc_timeout[localization_language_index_]
                      : std::string{}));
   const bool waiting_for_frame =
-      status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+      status == MiniRtcConnectionConnected &&
       !hevc_timeout && !wayland_share_ended && !stream->get_has_frame();
   // Once the peer is connected, the frame-waiting hint replaces the
   // connection status. Keeping these states mutually exclusive also avoids a
   // transient overlap when both properties are synchronized in one tick.
   stream->set_status_text(UiText(
-          status == MiniRtcConnectionStatus::MiniRtcConnectionConnected
+          status == MiniRtcConnectionConnected
               ? std::string{}
               : ConnectionStatusText(status, localization_language_index_)));
   stream->set_receiving_text(UiText(
@@ -5994,20 +6852,34 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
               : std::string{}));
   stream->set_mouse_control_enabled(props->control_mouse_);
   stream->set_view_only(props->view_only_);
+  if (props->toolbar_save_failed_.exchange(false))
+    stream->invoke_show_drop_error(UiText(
+        localization::Literal("保存失败，请重试", localization_language_index_)));
+  if (visible && props->password_save_failed_ && !props->password_save_warning_shown_) {
+    stream->invoke_show_drop_error(UiText(localization::Literal(
+        "无法保存密码，请检查系统凭据库后重试。", localization_language_index_)));
+    props->password_save_warning_shown_ = true;
+  }
+  if (visible || status != MiniRtcConnectionConnected)
+    stream->set_session_connected(status == MiniRtcConnectionConnected);
+  bool restore_privacy = false;
   {
     std::lock_guard lock(props->privacy_status_mutex_);
     const auto& status = props->privacy_status_;
+    const auto& command = props->privacy_request_;
     const uint64_t now = SDL_GetTicks();
     const auto controls = GetPrivacyControlState(
-        status, props->privacy_status_received_, props->privacy_command_pending_,
-        now - props->privacy_status_tick_, now - props->privacy_command_tick_);
+        status, props->privacy_status_received_, command.pending,
+        now - props->privacy_status_tick_, now - command.tick);
     const bool connected =
-        props->connection_status_.load() == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+        props->connection_status_.load() == MiniRtcConnectionConnected;
+    // The host needs an active capture before it can accept an enable command.
+    if (props->view_only_ || props->wall_managed_) props->privacy_restore_pending_ = false;
+    restore_privacy = props->privacy_restore_pending_ && connected && controls.can_restore &&
+        props->control_mouse_ && props->privacy_desktop_available_ && stream->get_has_frame();
     stream->set_privacy_unlock_visible(connected && props->privacy_unlock_notice_);
-    stream->set_privacy_can_lock(connected && !props->view_only_ && props->privacy_desktop_available_ &&
-        props->privacy_status_received_ && status.supported &&
-        now - props->privacy_status_tick_ <= 5000 &&
-        (!props->privacy_command_pending_ || now - props->privacy_command_tick_ >= 15000));
+    stream->set_privacy_can_lock(connected && !props->view_only_ &&
+                                 props->privacy_desktop_available_ && controls.can_lock);
     stream->set_privacy_active(controls.active);
     stream->set_privacy_off(connected && controls.off);
     stream->set_privacy_unsupported(controls.unsupported);
@@ -6024,11 +6896,12 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
         : localization::privacy_screen[language];
     stream->set_privacy_status_text(UiText(text));
   }
+  if (restore_privacy) view.SendPrivacy(StreamView::PrivacyAction::Restore);
   std::optional<VideoPoint> game_cursor;
   if (stream->get_game_mouse_active()) {
     std::lock_guard lock(props->remote_cursor_state_mutex_);
     const bool remote_cursor_active =
-        status == MiniRtcConnectionStatus::MiniRtcConnectionConnected && props->control_mouse_ &&
+        status == MiniRtcConnectionConnected && props->control_mouse_ &&
         props->remote_cursor_state_received_;
     if (remote_cursor_active) {
       const auto& cursor = props->remote_cursor_state_;
@@ -6063,7 +6936,6 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   stream->set_microphone_error(mic == MicUi::busy || mic == MicUi::remote_error ||
                                mic == MicUi::local_error || mic == MicUi::connection_error);
   const int mic_language = localization_language_index_;
-  const bool windows_host = remote_platform == HostPlatform::Windows;
   const auto mic_tooltip = [&] {
     switch (mic) {
       case MicUi::sending: return localization::microphone_disable[mic_language];
@@ -6089,7 +6961,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     // delayed reply would send the previous frame rate back to the host.
     const bool waiting_for_reply = props->video_settings_pending_ &&
         SDL_GetTicks() - props->video_settings_request_tick_ > 5000;
-    stream->set_video_settings_enabled(status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+    stream->set_video_settings_enabled(status == MiniRtcConnectionConnected &&
                                      props->video_settings_supported_);
     stream->set_video_settings_feedback(UiText(
         props->video_settings_failed_
@@ -6123,7 +6995,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       }
       break;
     }
-    const bool visible = status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+    const bool visible = status == MiniRtcConnectionConnected &&
                          !resolutions.empty();
     ui::UpdateModelRows(*view.resolution_model, std::move(resolutions));
     stream->set_remote_resolution_visible(visible);
@@ -6136,14 +7008,21 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   SyncStreamCursor(view);
 
   const auto net = props->net_traffic_stats_.Load();
+  if (props->net_traffic_stats_button_pressed_) {
+    static const auto local_system = UiText(PlatformVersion(ClientPlatform(), CROSSDESK_VERSION));
+    stream->set_stats_controller(local_system);
+    stream->set_stats_host(UiText(PlatformVersion(remote_platform, remote_version)));
+    stream->set_stats_capture(UiText(status == MiniRtcConnectionConnected && !codecs.capture_method.empty()
+                                        ? codecs.capture_method : "—"));
+  }
   stream->set_stats_encoder(UiText(
-      status == MiniRtcConnectionStatus::MiniRtcConnectionConnected && !codecs.remote_encoder.empty()
+      status == MiniRtcConnectionConnected && !codecs.remote_encoder.empty()
           ? codecs.remote_encoder : "—"));
   stream->set_stats_decoder(UiText(
-      status == MiniRtcConnectionStatus::MiniRtcConnectionConnected && !codecs.local_decoder.empty()
+      status == MiniRtcConnectionConnected && !codecs.local_decoder.empty()
           ? codecs.local_decoder : "—"));
   stream->set_stats_encryption_enabled(
-      status == MiniRtcConnectionStatus::MiniRtcConnectionConnected && net.srtp_active);
+      status == MiniRtcConnectionConnected && net.srtp_active);
   std::vector<ui::NetworkStatsRow> stats_rows;
   stats_rows.reserve(4);
   const auto append_stats_row = [&](const std::string& label,
@@ -6178,6 +7057,8 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       : mode == MiniRtcTraversalRelay
           ? localization::connection_mode_relay[localization_language_index_] : "—";
   stream->set_stats_connection_mode(UiText(connection_mode_text));
+          ? localization::connection_mode_relay[localization_language_index_] +
+                (net.relay_protocol[0] ? " (" + std::string(net.relay_protocol) + ")" : "") : "—"));
   stream->set_stats_local_endpoint(UiText(direct ? net.local_endpoint : ""));
   std::string remote_endpoint = direct ? net.remote_endpoint : "";
   const auto& session = props->lan_session_;
@@ -6528,7 +7409,7 @@ void GuiApplication::SyncIncomingControllers() {
     std::shared_lock lock(connection_status_mutex_);
     controllers.reserve(connection_status_.size());
     for (const auto& [id, status] : connection_status_) {
-      if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnected) continue;
+      if (status != MiniRtcConnectionConnected) continue;
       const auto host = controller_hosts_.find(id);
       const std::string name =
           host != controller_hosts_.end() && !host->second.name.empty()
@@ -6544,10 +7425,6 @@ void GuiApplication::SyncIncomingControllers() {
   std::vector<std::string> ids;
   ids.reserve(controllers.size());
   for (const auto& controller : controllers) ids.emplace_back(controller.remote_id);
-#ifdef _WIN32
-  session_microphone_defaults_.SetConnected(std::any_of(ids.begin(), ids.end(),
-      [this](const auto& id) { return IsAuthorizedController(id); }));
-#endif
   if (ids != ui_->controller_ids) ui_->main->set_confirming_disconnect(false);
   if (ids.empty()) ui_->main->set_controller_panel_open(false);
   ui_->controller_ids = std::move(ids);
@@ -6628,6 +7505,7 @@ void GuiApplication::OpenFileManager(const std::string& remote, bool expand_task
     const bool controller = static_cast<bool>(FindRemoteSession(remote));
     browser = std::make_unique<FileBrowserWindow>(transfers_, remote, controller,
         localization_language_index_);
+    browser->SetTheme(config_center_->GetThemePreference());
   }
   browser->SetPeerName(SessionDisplayName(remote));
   browser->Show(expand_tasks);
@@ -6663,6 +7541,7 @@ void GuiApplication::SyncClipboardNotification() {
     ui_->clipboard_notification.emplace(ui::ClipboardFileNotification::create());
     ui_->clipboard_notification_id = snapshot->id;
     auto& component = *ui_->clipboard_notification;
+    ui_theme::Apply(component, config_center_->GetThemePreference());
     RegisterFontAwesome(component->window());
     const auto action = [this, id = snapshot->id] {
       const auto current = clipboard_.NotificationSnapshot();
@@ -6685,24 +7564,17 @@ void GuiApplication::SyncClipboardNotification() {
   const auto text = [this](const char* key) {
     return UiText(localization::Literal(key, localization_language_index_));
   };
-  component->set_unavailable(unavailable || snapshot->text_error.has_value());
-  if (const auto& error = snapshot->text_error) {
-    component->set_heading(text("剪贴板文本未同步"));
-    component->set_detail(text(!error->limit ? "发送失败，请重新复制。"
-        : error->remote.empty() ? "文本超过 4 MiB 的同步上限。"
-                                : "对端单次最多接收 128 KiB 文本。"));
-    auto summary = localization::Literal("{0} 字节", localization_language_index_);
-    if (const auto pos = summary.find("{0}"); pos != std::string::npos)
-      summary.replace(pos, 3, std::to_string(error->bytes));
-    if (!error->remote.empty()) {
-      const auto device = SessionDisplayName(error->remote);
-      if (!device.empty()) summary += " · " + device;
-    }
-    component->set_summary(UiText(summary));
+  component->set_unavailable(unavailable);
+  if (unavailable) {
+    const bool fuse_error = snapshot->offer_error == OfferError::UnavailableRuntime ||
+                            snapshot->offer_error == OfferError::MountFailed;
+    component->set_heading(text("文件粘贴暂不可用"));
+    component->set_detail(fuse_error ? text("请检查 FUSE 安装和挂载权限。")
+                                     : text("剪贴板文件接收失败"));
+    component->set_summary(text("可使用文件传输窗口发送文件。"));
   } else {
-    component->set_heading(text(unavailable ? "文件粘贴暂不可用"
-                                       : active ? "正在接收剪贴板文件" : completed ? "剪贴板文件接收完成"
-                                       : failed ? "剪贴板文件接收失败" : "已取消文件接收"));
+    component->set_heading(text(active ? "正在接收剪贴板文件" : completed ? "剪贴板文件接收完成"
+                                  : failed ? "剪贴板文件接收失败" : "已取消文件接收"));
     component->set_detail(UiText(progress.name));
     auto count = localization::Literal("{0} / {1} 个文件", localization_language_index_);
     for (const auto& [key, value] : {std::pair{"{0}", std::to_string(progress.completed_files)},
@@ -6710,13 +7582,6 @@ void GuiApplication::SyncClipboardNotification() {
       if (const auto pos = count.find(key); pos != std::string::npos) count.replace(pos, 3, value);
     component->set_summary(UiText(count + " · " + FormatFileSize(progress.received) +
                                   " / " + FormatFileSize(progress.total)));
-    if (unavailable) {
-      const bool fuse_error = snapshot->offer_error == OfferError::UnavailableRuntime ||
-                             snapshot->offer_error == OfferError::MountFailed;
-      component->set_detail(fuse_error ? text("请检查 FUSE 安装和挂载权限。")
-                                      : text("剪贴板文件接收失败"));
-      component->set_summary(text("可使用文件传输窗口发送文件。"));
-    }
   }
   const float fraction = completed ? 1.0f : progress.total
       ? static_cast<float>(static_cast<double>(progress.received) / progress.total)
@@ -6786,7 +7651,11 @@ void GuiApplication::SyncFileTransferNotifications() {
   if (now < ui_->next_transfer_sync) return;
   ui_->next_transfer_sync = now + std::chrono::milliseconds(150);
   std::set<uint32_t> live;
+  ui_->transfers_pending = false;
   for (auto& info : transfers_.TransferTasks()) {
+    // Include hidden tasks and individual files within a batch.
+    if (info.status != Status::Completed && info.status != Status::Failed &&
+        info.status != Status::Cancelled) ui_->transfers_pending = true;
     if (info.parent_id || !info.notify_locally) continue;
     live.insert(info.file_id);
     ui_->transfer_notifications[info.file_id].info = std::move(info);
@@ -6873,6 +7742,7 @@ void GuiApplication::SyncFileTransferNotifications() {
   if (created) {
     ui_->transfer_window.emplace(ui::FileTransferNotification::create());
     auto& window = *ui_->transfer_window;
+    ui_theme::Apply(window, config_center_->GetThemePreference());
     RegisterFontAwesome(window->window());
     const auto dismiss = [this] {
       for (const auto id : ui_->visible_transfer_ids)
@@ -6971,38 +7841,152 @@ void GuiApplication::SyncFileTransferNotifications() {
 
 }
 
-bool GuiApplication::ValidateSelfHostedSettingsFromUi(bool gallery_window) {
-  auto& main = ui_->Window(gallery_window);
-  const auto input = std::string(main->get_server_host());
-  MiniRtcSignalServerAddress address{};
-  if (MiniRtcParseSignalServerAddress(input.data(), input.size(), &address) != 0) {
-    main->set_self_host_settings_error(UiText(
+namespace {
+int ServerIndex(const std::vector<SignalServer>& servers, const std::string& key) {
+  for (size_t i = 0; i < servers.size(); ++i)
+    if (servers[i].Key() == key) return static_cast<int>(i);
+  return -1;
+}
+
+std::vector<SignalServer> ServerOptions(const ConfigCenter& config) {
+  auto servers = config.SavedServers();
+  servers.insert(servers.begin(), SignalServer{});
+  const auto active = config.ActiveServer();
+  if (ServerIndex(servers, active.Key()) < 0) servers.push_back(active);
+  return servers;
+}
+
+auto ServerLabels(const std::vector<SignalServer>& servers, int language) {
+  auto model = std::make_shared<slint::VectorModel<slint::SharedString>>();
+  for (const auto& server : servers) {
+    std::string label = server.Public() ? localization::server_public[language] : server.Key();
+    if (!server.name.empty()) label = server.name + " · " + label;
+    model->push_back(UiText(label));
+  }
+  return model;
+}
+}  // namespace
+
+void GuiApplication::ResetServerDraft(bool gallery) {
+  server_draft_dirty_[gallery] = false;
+  draft_server_key_[gallery] = config_center_->ActiveServer().Key();
+  server_drafts_[gallery] = ServerOptions(*config_center_);
+  RefreshServerDraft(gallery, -1);
+}
+
+void GuiApplication::RefreshServerDraft(bool gallery, int index) {
+  auto& window = ui_->Window(gallery);
+  const auto& draft = server_drafts_[gallery];
+  const int active = ServerIndex(draft, draft_server_key_[gallery]);
+  window->set_server_options(ServerLabels(draft, localization_language_index_));
+  window->set_server_active_index(active);
+  SelectDraftServer(gallery, index < 0 ? active : index);
+}
+
+void GuiApplication::SelectDraftServer(bool gallery, int index) {
+  if (index < 0 || index >= static_cast<int>(server_drafts_[gallery].size())) return;
+  auto& window = ui_->Window(gallery);
+  window->set_server_index(index);
+  window->set_self_hosted_enabled(index > 0);
+  EditDraftServer(gallery, index);
+}
+
+void GuiApplication::EditDraftServer(bool gallery, int index) {
+  auto& window = ui_->Window(gallery);
+  const auto& draft = server_drafts_[gallery];
+  if (index < -1 || index >= static_cast<int>(draft.size())) return;
+  const auto server = index < 0 ? SignalServer{} : draft[index];
+  window->set_server_edit_index(index);
+  window->set_server_nickname(UiText(server.name));
+  window->set_server_host(UiText(server.host));
+  window->set_server_port(server.port ? UiText(std::to_string(server.port)) : slint::SharedString{});
+  window->set_self_host_settings_error("");
+}
+
+bool GuiApplication::ValidateSelfHostedSettingsFromUi(bool gallery) {
+  auto& window = ui_->Window(gallery);
+  auto& draft = server_drafts_[gallery];
+  const int index = window->get_server_edit_index();
+  auto parsed = SignalServer::Parse(std::string(window->get_server_host()),
+      ParsePort(window->get_server_port()).value_or(0), std::string(window->get_server_nickname()));
+  if (!parsed || index < -1 || index == 0 || index >= static_cast<int>(draft.size())) {
+    window->set_self_host_settings_error(UiText(
         localization::self_hosted_address_invalid[localization_language_index_]));
     return false;
   }
-  const auto port = address.port ? std::optional<int>(address.port) : ParsePort(main->get_server_port());
-  if (!port) {
-    main->set_self_host_settings_error(UiText(
-        localization::self_hosted_port_invalid[localization_language_index_]));
+  const int duplicate = ServerIndex(draft, parsed->Key());
+  if (duplicate >= 0 && duplicate != index) {
+    EditDraftServer(gallery, duplicate);
     return false;
   }
-  main->set_server_host(UiText(std::string(address.host) + address.target));
-  main->set_server_port(UiText(std::to_string(*port)));
-  main->set_self_host_settings_error("");
+  // Editing the active address keeps the previous shortcut until a successful
+  // switch. Adding a bookmark never changes the outer selection.
+  if (index < 0 || (index == window->get_server_active_index() && duplicate < 0))
+    draft.push_back(*parsed);
+  else draft[index] = *parsed;
+  server_draft_dirty_[gallery] = true;
+  RefreshServerDraft(gallery, window->get_server_index());
   return true;
 }
 
+void GuiApplication::SyncServerControls() {
+  const auto language = localization_language_index_;
+  const auto& change = server_switch_;
+  std::string notice;
+  switch (change.state) {
+    case SwitchState::Idle: break;
+    case SwitchState::Connecting: notice = localization::server_connecting[language]; break;
+    case SwitchState::Confirm: notice = localization::server_legacy[language]; break;
+    case SwitchState::Rejected:
+      notice = localization::identity_rejected[language];
+      if (!change.target.Public()) notice += "\n" + std::string(localization::confirm_register_device[language]);
+      break;
+    case SwitchState::Tls: notice = localization::server_tls[language]; break;
+    case SwitchState::Busy: notice = localization::server_busy[language]; break;
+    case SwitchState::Recovery: notice = localization::server_recovery[language]; break;
+    case SwitchState::Storage: notice = localization::self_hosted_save_failed[language]; break;
+    case SwitchState::Failed: notice = localization::server_switch_failed[language]; break;
+  }
+  if (!notice.empty()) {
+    notice += "\n";
+    if (!change.target.name.empty()) notice += change.target.name + " · ";
+    notice += change.target.Public() ? localization::server_public[language] : change.target.Key();
+    if (!change.expected_id.empty()) notice += "\nID " + change.expected_id;
+  }
+  for (const auto& window : {ui_->main, ui_->wall}) {
+    window->set_server_switching(server_switching_);
+    window->set_server_notice(UiText(notice));
+    window->set_server_confirm(change.state == SwitchState::Confirm);
+    window->set_server_rejected(change.state == SwitchState::Rejected && !change.target.Public());
+  }
+}
+
 bool GuiApplication::SaveSettingsFromUi(bool gallery_window) {
+  auto& window = ui_->Window(gallery_window);
+  const auto& draft = server_drafts_[gallery_window];
+  const int index = window->get_server_index();
+  if (index < 0 || index >= static_cast<int>(draft.size())) return false;
+  const auto target = draft[index];
+  const bool switching = target.Key() != config_center_->ActiveServer().Key();
+  if (server_switching_ || draft_server_key_[gallery_window] != config_center_->ActiveServer().Key() ||
+      ((switching || server_draft_dirty_[gallery_window]) && ui_->Window(!gallery_window)->get_settings_open()) ||
+      (switching && (ServerBusy() || (!managed_host_frontend_ && settings_.HasPendingPasswordChange())))) {
+    window->set_settings_save_error(UiText(localization::server_busy[localization_language_index_]));
+    return false;
+  }
 #if _WIN32
   if (ui_->Window(gallery_window)->get_receive_folder_pending() || host_proxy_save_request_) return false;
   const auto previous_host_config = config_center_->ExportSharedHostConfig();
 #endif
   const auto previous_route = GetSignalingRoute(*config_center_);
+  const bool previous_roughtime = config_center_->IsRoughtimeEnabled();
   const bool saved = PersistSettingsFromUi(gallery_window);
 #ifdef _WIN32
-  if (!saved && previous_route.second != config_center_->GetProxySettings())
-    config_center_->RestoreProxyFromHostConfig(previous_host_config);
-  if (saved && managed_host_frontend_ && previous_route.second != config_center_->GetProxySettings() &&
+  const bool network_changed = previous_route.second != config_center_->GetProxySettings() ||
+                               previous_roughtime != config_center_->IsRoughtimeEnabled();
+  if (!saved && network_changed)
+    config_center_->RestoreNetworkFromHostConfig(previous_host_config);
+  if (saved && managed_host_frontend_ && network_changed &&
       !pending_local_config_.is_null()) {
     previous_host_proxy_ = previous_host_config;
     host_proxy_save_request_ = pending_local_config_.at("request").get<uint64_t>();
@@ -7015,6 +7999,8 @@ bool GuiApplication::SaveSettingsFromUi(bool gallery_window) {
 #endif
   const bool route_changed = previous_route != GetSignalingRoute(*config_center_);
   auto& other = ui_->Window(!gallery_window);
+  if (other->get_roughtime_enabled() == previous_roughtime)
+    other->set_roughtime_enabled(config_center_->IsRoughtimeEnabled());
   const auto current_proxy = config_center_->GetProxySettings();
   const auto& old = previous_route.second;
   if (old != current_proxy && other->get_proxy_mode_index() == static_cast<int>(old.mode) &&
@@ -7033,6 +8019,7 @@ bool GuiApplication::SaveSettingsFromUi(bool gallery_window) {
   else settings_.ApplyPreviewPreference();
   if (saved) {
     ResetSettingsUi(gallery_window);
+    if (switching) SwitchServer(target);
     ui_->gallery_synced = {};
   }
   return saved;
@@ -7048,7 +8035,9 @@ void GuiApplication::FinishHostProxySave(uint64_t request, bool accepted) {
   ui_->Window(true)->set_host_proxy_save_pending(false);
   auto& window = ui_->Window(host_proxy_save_gallery_);
   if (accepted) {
+    const auto target = server_drafts_[host_proxy_save_gallery_].at(window->get_server_index());
     ApplySettingsFromConfig(true);
+    if (target.Key() != config_center_->ActiveServer().Key()) SwitchServer(target);
     if (window->get_proxy_draft_version() == host_proxy_draft_version_) {
       ResetSettingsUi(host_proxy_save_gallery_);
       window->set_settings_open(false);
@@ -7056,8 +8045,8 @@ void GuiApplication::FinishHostProxySave(uint64_t request, bool accepted) {
     }
     ui_->gallery_synced = {};
   } else {
-    if (!config_center_->RestoreProxyFromHostConfig(previous_host_proxy_))
-      LOG_ERROR("Could not restore the previous host proxy configuration");
+    if (!config_center_->RestoreNetworkFromHostConfig(previous_host_proxy_))
+      LOG_ERROR("Could not restore the previous host network configuration");
     window->set_settings_save_error(UiText(localization::Literal("保存失败，请重试", localization_language_index_)));
   }
   previous_host_proxy_.clear();
@@ -7074,6 +8063,7 @@ void GuiApplication::StopIdConnections() {
   local_reconnect_on_attach_ = false;
 #endif
   pending_reconnects_.clear();
+  reconnect_errors_.clear();
   need_to_rejoin_ = false;
   {
     std::lock_guard lock(pending_presence_probe_mutex_);
@@ -7114,6 +8104,7 @@ bool GuiApplication::CanChangeIpOnlyPolicy() const {
   if (managed_host_frontend_)
     return local_host_ && local_host_->Connected() && host_ip_policy_.Ready() &&
            local_host_status_.values.contains("ip_direct_enabled");
+  if (shared_identity_ && shared_identity_->OwnsRegistration()) return true;
   // A separate persistent installation cannot be controlled from a portable
   // or alternate frontend. Do not claim that a per-user switch stopped it.
   bool enabled = false;
@@ -7246,7 +8237,7 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
     if (!entered.empty() || (!proxy.username.empty() && proxy.credential.empty())) new_password = entered;
   }
   const bool proxy_changed = new_password.has_value() || proxy != previous_proxy;
-  if (proxy_changed) {
+  if (proxy_changed || main->get_roughtime_enabled() != config_center_->IsRoughtimeEnabled()) {
 #ifdef _WIN32
     if (managed_host_frontend_ && (!local_host_ || !local_host_->Connected() || !pending_local_config_.is_null())) {
       main->set_settings_save_error(UiText(localization::proxy_host_pending[localization_language_index_]));
@@ -7259,17 +8250,9 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
       return false;
     }
   }
-  const bool has_endpoint = main->get_self_hosted_enabled() ||
-      !std::string(main->get_server_host()).empty() ||
-      !std::string(main->get_server_port()).empty();
-  if (has_endpoint && !ValidateSelfHostedSettingsFromUi(gallery_window)) {
-    main->set_settings_tab(0);
-    main->set_self_host_settings_open(true);
-    return false;
-  }
-  if (change_ip_only && (proxy_changed || main->get_self_hosted_enabled() != config_center_->IsSelfHosted() ||
-      (has_endpoint && (std::string(main->get_server_host()) != config_center_->GetSignalServerHost() ||
-                       *ParsePort(main->get_server_port()) != config_center_->GetSignalServerPort())))) {
+  const auto& servers = server_drafts_[gallery_window];
+  if (change_ip_only && (proxy_changed || servers.at(main->get_server_index()).Key() !=
+                                         config_center_->ActiveServer().Key())) {
     main->set_settings_save_error(UiText(localization::ip_only_save_separately[localization_language_index_]));
     return false;
   }
@@ -7293,16 +8276,12 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
     main->set_settings_tab(1);
     return false;
   }
-  if ((has_endpoint && config_center_->SetServerEndpoint(
-          std::string(main->get_server_host()), *ParsePort(main->get_server_port())) != 0) ||
-      config_center_->SetSelfHosted(main->get_self_hosted_enabled()) != 0) {
-    if (wall_changed && !previous_wall.Save(shared_wall_path))
-      LOG_ERROR("Failed to restore DeskHub settings after common save failure");
-    main->set_self_host_settings_error(UiText(
-        localization::self_hosted_save_failed[localization_language_index_]));
-    main->set_settings_tab(0);
-    main->set_self_host_settings_open(true);
-    return false;
+  if (server_draft_dirty_[gallery_window]) {
+    if (!config_center_->SaveServers({servers.begin() + 1, servers.end()})) {
+      if (wall_changed) previous_wall.Save(shared_wall_path);
+      main->set_settings_save_error(UiText(localization::self_hosted_save_failed[localization_language_index_]));
+      return false;
+    }
   }
   if (proxy_changed && config_center_->SetProxySettings(proxy, new_password) != 0) {
     if (wall_changed) previous_wall.Save(shared_wall_path);
@@ -7310,6 +8289,13 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
     return false;
   }
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
+  const auto keep_awake = static_cast<KeepAwakeMode>(main->get_keep_awake_index());
+  if (config_center_->SetKeepAwakeMode(keep_awake) != 0) {
+    if (wall_changed) previous_wall.Save(shared_wall_path);
+    main->set_settings_save_error(UiText(
+        localization::Literal("保存失败，请重试", localization_language_index_)));
+    return false;
+  }
   if (config_center_->SetLockOnDisconnect(main->get_lock_on_disconnect_enabled()) != 0) {
     if (wall_changed && !previous_wall.Save(shared_wall_path))
       LOG_ERROR("Failed to restore DeskHub settings after lock preference save failure");
@@ -7348,14 +8334,6 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
         localization::Literal("保存失败，请重试", localization_language_index_)));
     return false;
   }
-  if (main->get_swap_macos_ctrl_cmd_edited() &&
-      config_center_->SetSwapMacosCtrlCmd(main->get_swap_macos_ctrl_cmd()) != 0) {
-    if (wall_changed) previous_wall.Save(shared_wall_path);
-    main->set_settings_save_error(UiText(
-        localization::Literal("保存失败，请重试", localization_language_index_)));
-    return false;
-  }
-  SyncMacosModifierSwapSetting();
 #if defined(_WIN32) || defined(__APPLE__)
   const int mode_index = main->get_privacy_mode_index();
   const auto& modes = kPrivacyScreenModes;
@@ -7428,7 +8406,7 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
       std::clamp(main->get_language_index(), 0, localization::kSystemLanguage);
   video_encode_format_button_value_ = std::clamp(
       main->get_codec_index(), 0, static_cast<int>(ConfigCenter::kVideoEncodeFormats.size()) - 1);
-  enable_self_hosted_ = main->get_self_hosted_enabled();
+  enable_self_hosted_ = config_center_->IsSelfHosted();
 #if !defined(__OHOS__)
   enable_autostart_ = main->get_autostart_enabled();
 #endif
@@ -7446,7 +8424,12 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
         localization::Literal("保存失败，请重试", localization_language_index_)));
     return false;
   }
-  config_center_->SetForceRelay(main->get_force_relay_enabled());
+  if (config_center_->SetForceRelay(main->get_force_relay_enabled()) != 0 ||
+      config_center_->SetRoughtimeEnabled(main->get_roughtime_enabled()) != 0) {
+    if (wall_changed) previous_wall.Save(shared_wall_path);
+    main->set_settings_save_error(UiText(localization::Literal("保存失败，请重试", localization_language_index_)));
+    return false;
+  }
   main->set_force_relay_enabled(config_center_->IsForceRelay());
   if (config_center_->SetTrustedDevicesOnly(main->get_trusted_devices_only()) != 0) {
     main->set_settings_save_error(UiText(localization::Literal(
@@ -7537,6 +8520,41 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
   auto& other_window = ui_->Window(!gallery_window);
   if (other_window->get_slint_backend_index() == static_cast<int>(previous_backend))
     other_window->set_slint_backend_index(static_cast<int>(backend));
+  const auto previous_theme = config_center_->GetThemePreference();
+  const auto theme = static_cast<ThemePreference>(main->get_theme_index());
+  if (config_center_->SetThemePreference(theme) != 0) {
+    main->set_settings_save_error(UiText(localization::Literal("保存失败，请重试", localization_language_index_)));
+    return false;
+  }
+  if (other_window->get_theme_index() == static_cast<int>(previous_theme))
+    other_window->set_theme_index(static_cast<int>(theme));
+  if (theme != previous_theme) ApplyWindowThemes();
+#ifdef _WIN32
+  const bool all_outputs = main->get_capture_all_audio_outputs();
+  if (main->get_capture_all_audio_outputs_available() &&
+      all_outputs != config_center_->IsCaptureAllAudioOutputsEnabled()) {
+    if (config_center_->SetCaptureAllAudioOutputs(all_outputs) != 0) {
+      main->set_settings_save_error(UiText(
+          localization::Literal("保存失败，请重试", localization_language_index_)));
+      return false;
+    }
+    // A second open settings window must not restore the previous capture scope.
+    other_window->set_capture_all_audio_outputs(all_outputs);
+  }
+#endif
+#if CROSSDESK_HAS_UPDATER
+  if (main->get_auto_download_updates_supported()) {
+    const bool download = main->get_auto_download_updates();
+    const bool install = main->get_auto_install_updates_supported() && main->get_auto_install_updates();
+    if (config_center_->SetUpdatePreferences(download, install) != 0) {
+      main->set_settings_save_error(UiText(
+          localization::Literal("保存失败，请重试", localization_language_index_)));
+      return false;
+    }
+    other_window->set_auto_download_updates(download);
+    other_window->set_auto_install_updates(install);
+  }
+#endif
   return true;
 }
 
@@ -7620,6 +8638,7 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
   HeadlessConsole::Instance().SetLanguage(localization_language_index_);
 #endif
   if (ui_) {
+    ApplyWindowThemes();
     ui_->localized_language = -1;
     for (const auto& window : {ui_->main, ui_->wall})
       window->set_ip_direct_enabled(config_center_->IsIpDirectEnabled());
@@ -7640,31 +8659,28 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
     params.desktop_encoding_mode = config_center_->GetDesktopEncodingMode();
     if (params.video_codec != preferred_video_codec_ || params.turn_mode != params_.turn_mode ||
         params.desktop_encoding_mode != params_.desktop_encoding_mode) {
-      // Keep the outgoing peer template in sync with the listener.
-      if (!peer_ || PeerUpdateConnectionParams(peer_, params) == 0) {
-        preferred_video_codec_ = params.video_codec;
-        params_.turn_mode = params.turn_mode;
-        params_.desktop_encoding_mode = params.desktop_encoding_mode;
-      } else {
+      if (!ApplyConnectionParams(params)) {
         LOG_ERROR("Failed to apply connection settings without reconnecting");
       }
     }
   }
 }
 
-void GuiApplication::ConnectFromUi(const std::string& input) {
+void GuiApplication::ConnectFromUi(const std::string& input, bool view_only) {
+  if (server_switching_) return;
   ui_->gallery_auth_id.clear();
   if (input.rfind("lan-", 0) == 0) {
     if (!LanAvailable()) return;
     if (auto existing = FindRemoteSession(input);
         existing && existing->connection_established_) {
+      if (view_only && !existing->view_only_) SetSessionViewOnly(existing, true);
       ShowStreamWindow(existing);
       return;
     }
     for (const auto& [_, recent] : recent_connections_)
       if (recent.remote_id == input && !recent.lan.address.empty()) {
         ui_->main->invoke_request_lan_connection(
-            UiText(lan::FormatEndpoint(recent.lan.address, recent.lan.port)), "", false);
+            UiText(lan::FormatEndpoint(recent.lan.address, recent.lan.port)), "", false, view_only);
         return;
       }
     return;
@@ -7680,14 +8696,31 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     return;
   }
   ui_->main->set_connection_input_error("");
-  if (auto existing = FindRemoteSession(remote_id);
-      existing && !existing->closing_ && existing->connection_established_) {
-    ShowStreamWindow(existing);
-    return;
+  if (auto existing = FindRemoteSession(remote_id); existing && !existing->closing_) {
+    if (view_only && !existing->view_only_) SetSessionViewOnly(existing, true);
+    if (existing->connection_established_) {
+      ShowStreamWindow(existing);
+      return;
+    }
   }
 
   const auto password = thumbnail_->LoadConnectionPassword(remote_id, Thumbnail::ConnectionOrigin::Foreground);
-  ConnectTo(remote_id, password.c_str(), !password.empty());
+  ConnectTo(remote_id, password.c_str(), !password.empty(), false, {.view_only = view_only});
+}
+
+void GuiApplication::SetSessionViewOnly(const std::shared_ptr<RemoteSession>& session, bool view_only) {
+  if (controlled_remote_id_ == session->remote_id_ || ui_->gallery_control_id == session->remote_id_ ||
+      !gallery_group_control_id_.empty())
+    ReleaseControl();
+  if (view_only) {
+    if (microphone_target_ == session) StopMicrophone();
+    session->clipboard_focused_ = false;
+    session->legacy_display_input_.DiscardPending();
+  }
+  session->view_only_ = view_only;
+  if (view_only) clipboard_.RevokeSessionFileOffers(session->remote_id_);
+  session->control_mouse_ = !view_only;
+  session->enable_mouse_control_ = !view_only;
 }
 
 void GuiApplication::ShowStreamWindow(const std::shared_ptr<RemoteSession>& session) {
@@ -7750,6 +8783,8 @@ void GuiApplication::CloseDisconnectedSessions() {
   // CloseRemoteSession drains transport callbacks and takes the session map
   // lock. Do this on the UI thread, outside both the callback and map lock.
   for (const auto& props : closed) {
+    if (props->polling_join_) PollIdJoin(props);
+    if (props->join_error_) continue;
     if (props->remote_trust_rejected_) {
       const auto target = props->lan_session_
           ? lan::FormatEndpoint(props->lan_session_->target.address, props->lan_session_->target.port)
@@ -7758,6 +8793,32 @@ void GuiApplication::CloseDisconnectedSessions() {
     }
     DisconnectSession(props->remote_id_);
   }
+}
+
+bool GuiApplication::TryRequestDisconnectLock(StreamView& view) {
+  const auto& session = view.session;
+  if (!session->peer_ || session->closing_ || session->view_only_ ||
+      session->connection_status_ != MiniRtcConnectionConnected ||
+      FindRemoteSession(session->remote_id_) != session) return false;
+  RemoteAction action{};
+  action.type = ControlType::disconnect_lock_request;
+  {
+    std::lock_guard lock(session->remote_version_mutex_);
+    if (session->disconnect_lock_request_.id) return true;
+    if (session->lock_on_disconnect_ != false || session->other_controllers_connected_) return false;
+    if (++next_disconnect_lock_request_ == 0) ++next_disconnect_lock_request_;
+    action.lock_request_id = next_disconnect_lock_request_;
+    session->disconnect_lock_request_.Begin(action.lock_request_id);
+  }
+  view.window->set_disconnect_lock_failed(false);
+  view.window->set_disconnect_lock_pending(true);
+  const auto message = action.to_json();
+  if (MiniRtcSendReliableDataFrame(session->peer_, message.data(), message.size(),
+                                   session->control_data_label_.c_str()) != 0) {
+    std::lock_guard lock(session->remote_version_mutex_);
+    session->disconnect_lock_request_.Complete(action.lock_request_id, false);
+  }
+  return true;
 }
 
 void GuiApplication::DisconnectSession(const std::string& id) {
@@ -7781,7 +8842,7 @@ void GuiApplication::DisconnectSession(const std::string& id) {
   if (!props) {
     return;
   }
-  if (controlled_remote_id_ == remote_id)
+  if (controlled_remote_id_ == remote_id || ui_->gallery_control_id == remote_id)
     ReleaseControl();
   else if (!gallery_group_control_id_.empty())
     ReleasePressedInput();
@@ -7805,6 +8866,105 @@ void GuiApplication::ResetPointerMotion() {
     view->window->global<ui::RemoteCursor>().invoke_reset();
   }
 }
+
+#ifndef __OHOS__
+void GuiApplication::CancelRemoteDrag() {
+  FlushPointerMove();
+  RemoteAction escape{};
+  escape.type = ControlType::keyboard;
+  escape.k = {0x1b, 0x01, false, KeyFlag::key_down};
+  SendRemoteInput(escape);
+  escape.k.flag = KeyFlag::key_up;
+  SendRemoteInput(escape);
+  ReleasePressedMouseButtons();
+}
+
+void GuiApplication::CancelFileDrag(StreamView& view, bool escape_pressed) {
+  auto drag = std::move(view.file_drag);
+  if (!drag || drag->handed_off || !drag->outside || controlled_remote_id_ != view.session->remote_id_ ||
+      !ui_->gallery_control_id.empty() || ui_->input_display >= 0 || !ui_->pressed_mouse_buttons.count(1)) return;
+  // A timed-out or superseded release might still be a file drag. Escape
+  // first so releasing over the last remote folder cannot move the original.
+  if ((drag->drop_target.valid() && !drag->paths) || escape_pressed) CancelRemoteDrag();
+  else if (drag->drop_target.valid()) ReleasePressedMouseButtons();
+}
+
+bool GuiApplication::HandleFileDrag(StreamView& view, int button, int kind, VideoPoint position) {
+  using Kind = slint::PointerEventKind;
+  const auto event = static_cast<Kind>(kind);
+  auto drag = view.file_drag;
+  if (!drag) return false;
+  if (event == Kind::Down || view.window->get_modal_visible() || view.session->view_only_ ||
+      ui_->input_display >= 0 || !ui_->gallery_control_id.empty()) {
+    CancelFileDrag(view);
+    return false;
+  }
+  if (drag->drop_target.valid()) return true;
+  const bool release = event == Kind::Up && button == static_cast<int>(slint::PointerEventButton::Left);
+  if (!release && event != Kind::Move) return false;
+  auto& window = view.window->window();
+  const auto size = window.size();
+  const float y = position.y + view.window->get_video_area_top();
+  drag->outside = position.x < 0 || y < 0 || position.x * window.scale_factor() >= size.width ||
+                  y * window.scale_factor() >= size.height;
+  if (release && !drag->outside) {
+    view.file_drag.reset();
+    return drag->handed_off;
+  }
+  if (!drag->requested && (drag->outside ||
+      std::hypot(position.x - drag->press.x, position.y - drag->press.y) >= 4)) {
+    drag->requested = true;
+    const auto session = view.session;
+    const std::weak_ptr<StreamView::FileDrag> current = drag;
+    if (!transfers_.browser().ReadDragSources(session->remote_id_, drag->origin.first, drag->origin.second,
+        [this, session, current](std::vector<std::string> paths) {
+          slint::invoke_from_event_loop([this, session, current, paths = std::move(paths)]() mutable {
+            const auto drag = current.lock();
+            auto* view = FindStreamView(session->remote_id_);
+            if (!drag || !view || view->session != session || view->file_drag != drag) return;
+            drag->paths = std::move(paths);
+            FinishFileDrag(*view);
+          });
+        })) { view.file_drag.reset(); return false; }
+  }
+  if (release) {
+    const auto point = LocalFilePoint(window, position.x, y);
+    if (!point) { view.file_drag.reset(); return drag->handed_off; }
+    drag->drop_target = transfers_.browser().CaptureDropTarget(view.session->remote_id_, point->first, point->second);
+    drag->release_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  }
+  FinishFileDrag(view);
+  return drag->handed_off || drag->drop_target.valid();
+}
+
+void GuiApplication::FinishFileDrag(StreamView& view) {
+  auto drag = view.file_drag;
+  if (!drag || !drag->paths) return;
+  if (view.session->closing_ || view.session->view_only_ || !view.session->stream_window_open_ ||
+      controlled_remote_id_ != view.session->remote_id_ || ui_->input_display >= 0) {
+    view.file_drag.reset();
+    return;
+  }
+  if (drag->paths->empty()) { CancelFileDrag(view); return; }
+  if (!drag->outside) return;
+  // Only cancel a confirmed file drag. An ordinary drag that leaves the
+  // window still receives its normal remote button-up.
+  if (!drag->handed_off && ui_->pressed_mouse_buttons.count(1)) {
+    CancelRemoteDrag();
+    drag->handed_off = true;
+  }
+  if (!drag->handed_off || !drag->drop_target.valid()) return;
+  view.file_drag.reset();
+  auto error = [weak = slint::ComponentWeakHandle(view.window), language = localization_language_index_] {
+    slint::invoke_from_event_loop([weak, language] {
+      if (auto target = weak.lock()) (*target)->invoke_show_drop_error(UiText(localization::Literal(
+          "无法发送到此位置，请在文件管理器中选择目标目录。", language)));
+    });
+  };
+  if (!transfers_.DownloadDrop(view.session->remote_id_, std::move(*drag->paths), std::move(drag->drop_target), error))
+    error();
+}
+#endif
 
 bool GuiApplication::PrepareSensitivityCapture(StreamView& view, VideoPoint local, bool pressed) {
 #ifndef __OHOS__
@@ -7857,12 +9017,12 @@ bool GuiApplication::PrepareSensitivityCapture(StreamView& view, VideoPoint loca
 }
 
 void GuiApplication::EndSensitivityCapture(StreamView& view, std::optional<VideoPoint> handoff,
-                                           std::optional<VideoEdge> edge) {
+                                           std::optional<VideoEdge> edge, bool keep_drag) {
 #ifndef __OHOS__
   using Capture = StreamView::SensitivityCapture;
   if (view.sensitivity_capture != Capture::Active) return;
   view.sensitivity_capture = Capture::Handoff;
-  if (ui_->gallery_control_id.empty() && controlled_remote_id_ == view.session->remote_id_)
+  if (!keep_drag && ui_->gallery_control_id.empty() && controlled_remote_id_ == view.session->remote_id_)
     ReleasePressedMouseButtons();
   auto& stream = view.window;
   const auto& window = stream->window();
@@ -7883,7 +9043,13 @@ void GuiApplication::EndSensitivityCapture(StreamView& view, std::optional<Video
     }
     return PlaceStreamControlPointer(window, handoff->x, video_top + handoff->y);
   };
-  stream->invoke_reset_pressed_input();
+  if (keep_drag) {
+    // Relative-mode buttons came from the capture overlay. Transfer the
+    // outstanding release to the absolute input surface before hiding it.
+    stream->invoke_set_remote_button(slint::PointerEventButton::Left, true);
+  } else {
+    stream->invoke_reset_pressed_input();
+  }
   bool placed = false;
 #if defined(__APPLE__)
   // Quartz can place the cursor while it is still disassociated.
@@ -7918,11 +9084,14 @@ bool GuiApplication::FlushSensitivityCapture(StreamView& view) {
     return false;
   }
   if (keyboard_.TakeEscapePress()) {
+    CancelFileDrag(view);
     EndSensitivityCapture(view, bounds->Clamp(view.sensitivity_motion.Position()));
     return false;
   }
   const auto previous = view.sensitivity_motion.Position();
   const auto point = view.sensitivity_motion.Move(dx, dy, *bounds, percent);
+  if (view.file_drag && (dx || dy))
+    HandleFileDrag(view, 0, static_cast<int>(slint::PointerEventKind::Move), point);
   // Keep the remote drag captured until its last button-up has been sent.
   const bool can_handoff = ui_->pressed_mouse_buttons.empty();
   // The toolbar can sit over a black bar. Use the attempted motion only for
@@ -7941,13 +9110,14 @@ bool GuiApplication::FlushSensitivityCapture(StreamView& view) {
                      static_cast<int>(slint::PointerEventKind::Move), point.x, point.y, false);
   }
   const auto edge = view.sensitivity_motion.ExitEdge();
-  if (can_handoff && edge && !stream->get_fullscreen_enabled()) {
+  const bool file_drag = view.file_drag && view.file_drag->paths && !view.file_drag->paths->empty();
+  if ((can_handoff || file_drag) && edge && !stream->get_fullscreen_enabled()) {
     // Native placement can round to a physical pixel. Stay at least one
     // physical pixel inside the exclusive frame edges.
     const float pixel = 1 / std::max(0.01f, stream->window().scale_factor());
     const VideoPoint target{std::min(point.x, std::max(bounds->left, bounds->right - pixel)),
                             std::min(point.y, std::max(bounds->top, bounds->bottom - pixel))};
-    EndSensitivityCapture(view, target, edge);
+    EndSensitivityCapture(view, target, edge, file_drag);
     return false;
   }
 #endif
@@ -8027,6 +9197,7 @@ void GuiApplication::SyncPointerShift(bool shift) {
 
 void GuiApplication::EndGameMouse(StreamView& view) {
   if (!view.window->get_game_mode_enabled()) return;
+  view.game_exit_requested = false;
   view.window->set_game_mode_enabled(false);
   if (view.window->get_game_mouse_active()) {
     if (controlled_remote_id_ == view.session->remote_id_ && ui_->gallery_control_id.empty())
@@ -8042,7 +9213,7 @@ void GuiApplication::EndGameMouse(StreamView& view) {
 bool GuiApplication::FlushGameMouseMotion(StreamView& view) {
 #ifndef __OHOS__
   double dx = 0, dy = 0;
-  if (keyboard_.TakeEscapePress()) {
+  if (view.game_exit_requested) {
     EndGameMouse(view);
     return false;
   }
@@ -8062,6 +9233,18 @@ bool GuiApplication::FlushGameMouseMotion(StreamView& view) {
   return false;
 }
 
+void GuiApplication::FlushPointerMove() {
+  ui_->pointer_timer.stop();
+  auto move = std::exchange(ui_->pending_move, std::nullopt);
+  if (!move) return;
+  const auto session = ui_->move_session.lock();
+  if (session && session == FindRemoteSession(controlled_remote_id_) && session->control_mouse_ &&
+      move->mouse_display == ui_->PointerDisplay(*session)) {
+    SendRemoteInput(*move);
+    ui_->next_pointer_send = std::chrono::steady_clock::now() + 4ms;
+  }
+}
+
 void GuiApplication::SendPointerInput(int button, int kind, float x, float y,
                                       bool shift, bool relative) {
   auto props = FindRemoteSession(controlled_remote_id_);
@@ -8069,7 +9252,11 @@ void GuiApplication::SendPointerInput(int button, int kind, float x, float y,
     return;
   }
   if (kind == 0) {
-    ReleaseControl();
+    // Losing mouse capture can cancel a gesture before the focus event.
+    if (!ui_->gallery_control_id.empty() && gallery_group_control_id_.empty())
+      ReleasePressedInput();
+    else
+      ReleaseControl();
     return;
   }
   if (kind == 2 && !ui_->pressed_mouse_buttons.count(button)) return;
@@ -8081,36 +9268,25 @@ void GuiApplication::SendPointerInput(int button, int kind, float x, float y,
 
   RemoteAction action{};
   action.type = ControlType::mouse;
+  action.m = {};
   action.m.x = point->x;
   action.m.y = point->y;
   action.m.relative = relative;
   action.mouse_display = relative ? -1 : ui_->PointerDisplay(*props);
-  // Slint enum order: Cancel=0, Down=1, Up=2, Move=3 and
-  // Other=0, Left=1, Right=2, Middle=3.
+  // Slint enum order: Cancel=0, Down=1, Up=2, Move=3.
   if (kind == 3) {
     action.m.flag = MouseFlag::move;
-  } else if (kind == 1) {
-    if (button == 1)
-      action.m.flag = MouseFlag::left_down;
-    else if (button == 2)
-      action.m.flag = MouseFlag::right_down;
-    else if (button == 3)
-      action.m.flag = MouseFlag::middle_down;
-    else
-      return;
-  } else if (kind == 2) {
-    if (button == 1)
-      action.m.flag = MouseFlag::left_up;
-    else if (button == 2)
-      action.m.flag = MouseFlag::right_up;
-    else if (button == 3)
-      action.m.flag = MouseFlag::middle_up;
-    else
-      return;
+  } else if (kind == 1 || kind == 2) {
+    const auto flag = PointerButtonFlag(button, kind == 1);
+    if (!flag) return;
+    if (kind == 1 && IsSideButton(*flag) && !props->side_buttons_supported_ &&
+        gallery_group_control_id_ != controlled_remote_id_) return;
+    action.m.flag = *flag;
   } else {
     return;
   }
 
+  if (kind != 3) FlushPointerMove();
   if (kind == 1) {
     SyncPointerShift(shift);
     ui_->pressed_mouse_buttons.insert(button);
@@ -8119,11 +9295,24 @@ void GuiApplication::SendPointerInput(int button, int kind, float x, float y,
   ui_->pointer_display = action.mouse_display;
   ui_->pointer_x = point->x;
   ui_->pointer_y = point->y;
+  if (kind == 3 && !relative) {
+    // Send the first move immediately. Keep the latest absolute endpoint of a
+    // burst and flush it before a click or scroll. Relative deltas are additive.
+    ui_->pending_move = action;
+    ui_->move_session = props;
+    const auto delay = ui_->next_pointer_send - std::chrono::steady_clock::now();
+    if (delay <= decltype(delay)::zero()) FlushPointerMove();
+    else if (!ui_->pointer_timer.running())
+      ui_->pointer_timer.start(slint::TimerMode::SingleShot,
+          std::chrono::ceil<std::chrono::milliseconds>(delay), [this] { FlushPointerMove(); });
+    return;
+  }
   SendRemoteInput(action);
 }
 
 void GuiApplication::SendScrollInput(float delta_x, float delta_y, float x,
                                      float y, bool shift, bool precise, bool relative) {
+  FlushPointerMove();
   auto props = FindRemoteSession(controlled_remote_id_);
   if (!props || !props->peer_ || !props->control_mouse_) {
     return;
@@ -8166,10 +9355,10 @@ KeyboardLayoutMode GuiApplication::CurrentKeyboardLayoutMode() {
   bool has_recipient = false;
   for (const auto& [id, props] : remote_sessions_) {
     if (!props || !props->peer_ || props->closing_ || props->view_only_ ||
-        props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected) continue;
+        props->connection_status_ != MiniRtcConnectionConnected) continue;
     const auto peer_mode = props->keyboard_layout_mode_.load();
     if (peer_mode == KeyboardLayoutMode::Physical) return peer_mode;
-    if (peer_mode == KeyboardLayoutMode::WindowsIme) mode = peer_mode;
+    mode = (std::min)(mode, peer_mode);
     has_recipient = true;
   }
   return has_recipient ? mode : KeyboardLayoutMode::Physical;
@@ -8184,7 +9373,7 @@ void GuiApplication::SendKeyInput(const std::string& text, bool pressed,
   (void)meta;
   auto props = FindRemoteSession(controlled_remote_id_);
   if (!props || !props->peer_ || !props->control_mouse_ ||
-      props->connection_status_.load() != MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      props->connection_status_.load() != MiniRtcConnectionConnected) {
     return;
   }
 
@@ -8195,23 +9384,26 @@ void GuiApplication::SendKeyInput(const std::string& text, bool pressed,
     return;
   }
 
+#ifdef __APPLE__
+  if (IsMacCrossDeskKeyboardEvent()) return;
+#endif
   const int virtual_key = SlintKeyToWindowsVk(text);
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   const auto character = DecodeFirstUtf8CodePoint(text);
   const auto layout_mode = CurrentKeyboardLayoutMode();
   if (character > 0x20 && !(character >= 0x7f && character <= 0x9f) &&
       !(character >= 0xF700 && character <= 0xF8FF) &&
-      layout_mode != KeyboardLayoutMode::Physical && (
+      TranslatesLayoutKeys(layout_mode) && (
 #if defined(__linux__) && !defined(__OHOS__)
           keyboard_.UsesWaylandWindow() ||
 #endif
-          !keyboard_.IsKeyPressed(virtual_key))) {
+          !keyboard_.HasWindowPress(virtual_key))) {
     // Slint already provides layout-resolved text when the native hook is unavailable.
     bool text_chord = !control && !alt;
 #ifdef _WIN32
     if (!text_chord && !meta && character <= 0xffff &&
-        keyboard_.IsKeyPressed(VK_RMENU) && !keyboard_.IsKeyPressed(VK_LMENU) &&
-        !keyboard_.IsKeyPressed(VK_RCONTROL)) {
+        keyboard_.HasWindowPress(VK_RMENU) && !keyboard_.HasWindowPress(VK_LMENU) &&
+        !keyboard_.HasWindowPress(VK_RCONTROL)) {
       // Right Alt is also an ordinary shortcut modifier on some layouts.
       const SHORT stroke = VkKeyScanExW(static_cast<wchar_t>(character), GetKeyboardLayout(0));
       text_chord = stroke != -1 && (HIBYTE(stroke) & 6) == 6;  // Ctrl + Alt
@@ -8221,8 +9413,8 @@ void GuiApplication::SendKeyInput(const std::string& text, bool pressed,
     text_chord = !control;
 #endif
     if (!meta && text_chord) {
-      const bool prefer_key = layout_mode == KeyboardLayoutMode::WindowsIme &&
-          text.size() == 1 && WindowsImeTypingKey(character, shift);
+      const bool prefer_key = text.size() == 1 &&
+          ImeTypingKey(character, shift, layout_mode) == virtual_key;
       keyboard_.SyncPointerShift(shift);
       keyboard_.SendWindowKey(virtual_key, pressed, shift, false, text, prefer_key);
       return;
@@ -8257,31 +9449,44 @@ void GuiApplication::OpenFileDialog(const std::string& title,
 }
 
 #if _WIN32
-void GuiApplication::CancelReceiveFolderDialog() {
-  auto& picker = ui_->receive_folder_dialog;
+void GuiApplication::CancelWindowsPathDialog() {
+  auto& picker = ui_->path_dialog;
   if (!picker) return;
   picker->stop.request_stop();
-  ui_->Window(picker->gallery)->set_receive_folder_pending(false);
+  if (picker->kind == WindowsPathKind::receive_folder) {
+    ui_->Window(picker->gallery)->set_receive_folder_pending(false);
+  } else {
+    for (const auto& window : {ui_->main, ui_->wall}) window->set_feedback_exporting(false);
+  }
   picker.reset();
   ui_->file_dialog_open = false;
 }
 
-void GuiApplication::PollReceiveFolderDialog() {
-  auto& picker = ui_->receive_folder_dialog;
-  if (!picker || picker->result.wait_for(0ms) != std::future_status::ready) return;
-
+void GuiApplication::PollWindowsPathDialog() {
+  auto& picker = ui_->path_dialog;
+  if (!picker) return;
   auto& window = ui_->Window(picker->gallery);
+  const bool save = picker->kind == WindowsPathKind::diagnostic_zip;
+  if (save && !window->get_feedback_open()) {
+    CancelWindowsPathDialog();
+    return;
+  }
+  if (picker->result.wait_for(0ms) != std::future_status::ready) return;
+  auto result = std::move(picker->result);
+  picker.reset();
+  ui_->file_dialog_open = false;
+  if (!save) window->set_receive_folder_pending(false);
   try {
-    const auto path = picker->result.get();
-    if (window->get_settings_open() && !path.empty()) {
+    auto path = result.get();
+    if (save) {
+      SaveDiagnosticLogs(std::move(path));
+    } else if (window->get_settings_open() && !path.empty()) {
       window->set_file_save_path(UiText(path));
     }
   } catch (const std::exception& error) {
-    LOG_WARN("Windows folder selection failed: {}", error.what());
+    LOG_WARN("Windows file dialog failed: {}", error.what());
+    if (save) FinishDiagnosticExport(feedback::ExportError::write_failed);
   }
-  window->set_receive_folder_pending(false);
-  picker.reset();
-  ui_->file_dialog_open = false;
 }
 #endif
 
@@ -8295,9 +9500,8 @@ std::string GuiApplication::DiagnosticReport(bool failure) const {
   return std::string("CrossDesk ") + CROSSDESK_VERSION + " (" + SDL_GetPlatform() + ")\n" + report;
 }
 
-void GuiApplication::ExportDiagnosticLogs() {
+void GuiApplication::ExportDiagnosticLogs(bool gallery_window) {
   if (!ui_ || exit_ || ui_->file_dialog_open || ui_->diagnostic_export.valid()) return;
-  ui_->file_dialog_open = true;
   for (const auto& window : {ui_->main, ui_->wall}) {
     window->set_feedback_exporting(true);
     window->set_feedback_status("");
@@ -8306,55 +9510,17 @@ void GuiApplication::ExportDiagnosticLogs() {
   }
   const auto filename = feedback::DiagnosticFileName();
   const auto title = localization::Literal("导出诊断日志", localization_language_index_);
+#ifdef _WIN32
+  if (!ui_->StartPathDialog(gallery_window, WindowsPathKind::diagnostic_zip, title, filename))
+    FinishDiagnosticExport(feedback::ExportError::write_failed);
+#else
+  (void)gallery_window;
+  ui_->file_dialog_open = true;
   std::weak_ptr<void> lifetime = ui_->file_dialog_lifetime;
   auto finished = [this, lifetime](std::string path) {
     if (lifetime.expired()) return;
     ui_->file_dialog_open = false;
-    if (exit_) return;
-    if (path.empty()) {
-      for (const auto& window : {ui_->main, ui_->wall}) window->set_feedback_exporting(false);
-      return;
-    }
-    try {
-      auto destination = PathFromUtf8(path);
-      auto extension = destination.extension().string();
-      std::transform(extension.begin(), extension.end(), extension.begin(),
-                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-      if (extension != ".zip") {
-        destination += ".zip";
-        path += ".zip";
-        // The save dialog only confirms replacement of the original path.
-        if (std::filesystem::exists(destination)) throw std::runtime_error("Destination exists");
-      }
-#ifdef __OHOS__
-      // The folder picker cannot confirm replacement of an existing archive.
-      if (std::filesystem::exists(destination)) throw std::runtime_error("Destination exists");
-#endif
-      ui_->diagnostic_saved_path = path;
-      get_logger()->flush();
-      feedback::DiagnosticLogDirectories directories{};
-      directories.application = exec_log_path_;
-      directories.transport = dll_log_path_;
-#ifdef _WIN32
-      directories.user_profile = platform::GetLogPath("CrossDesk");
-      if (managed_host_frontend_) {
-        directories.host = PathFromUtf8(local_host_status_.diagnostic_log_directory);
-        directories.host_components = PathFromUtf8(local_host_status_.diagnostic_component_directory);
-        directories.using_last_host_directories = !local_host_ || !local_host_->Connected() ||
-            !local_host_status_.values.contains("diagnostic_log_directory");
-      }
-#endif
-      ui_->diagnostic_export = std::async(std::launch::async,
-          [directories = std::move(directories), destination] {
-            return feedback::ExportDiagnostics(directories, destination, CROSSDESK_VERSION);
-          });
-    } catch (...) {
-      for (const auto& window : {ui_->main, ui_->wall}) {
-        window->set_feedback_exporting(false);
-        window->set_feedback_status(UiText(localization::Literal(
-            "无法保存诊断包，请选择其他位置重试。", localization_language_index_)));
-      }
-    }
+    if (!exit_) SaveDiagnosticLogs(std::move(path));
   };
 #if defined(__APPLE__)
   SaveNativeFileDialog(title, filename, std::move(finished));
@@ -8367,6 +9533,53 @@ void GuiApplication::ExportDiagnosticLogs() {
                                          filters, "ZIP archive");
   finished(path ? path : "");
 #endif
+#endif
+}
+
+void GuiApplication::SaveDiagnosticLogs(std::string path) {
+  if (path.empty()) {
+    for (const auto& window : {ui_->main, ui_->wall}) window->set_feedback_exporting(false);
+    return;
+  }
+  try {
+    auto destination = PathFromUtf8(path);
+    auto extension = PathToUtf8(destination.extension());
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    // A save dialog only confirms replacement of the path it displayed.
+    bool check_exists = extension != ".zip";
+    if (check_exists) {
+      destination += ".zip";
+      path += ".zip";
+    }
+#ifdef __OHOS__
+    check_exists = true;  // A folder picker never confirms replacement.
+#endif
+    ui_->diagnostic_saved_path = std::move(path);
+    feedback::DiagnosticLogDirectories directories{};
+    directories.application = exec_log_path_;
+    directories.transport = PathFromUtf8(dll_log_path_);
+#ifdef _WIN32
+    if (managed_host_frontend_) {
+      directories.host = PathFromUtf8(local_host_status_.diagnostic_log_directory);
+      directories.host_components = PathFromUtf8(local_host_status_.diagnostic_component_directory);
+      directories.using_last_host_directories = !local_host_ || !local_host_->Connected() ||
+          !local_host_status_.values.contains("diagnostic_log_directory");
+    }
+#endif
+    ui_->diagnostic_export = std::async(std::launch::async,
+        [directories = std::move(directories), destination, check_exists]() mutable {
+          if (check_exists && std::filesystem::exists(destination))
+            return feedback::ExportResult{feedback::ExportError::write_failed};
+#ifdef _WIN32
+          directories.user_profile = platform::GetLogPath("CrossDesk");
+#endif
+          get_logger()->flush();
+          return feedback::ExportDiagnostics(directories, destination, CROSSDESK_VERSION);
+        });
+  } catch (...) {
+    FinishDiagnosticExport(feedback::ExportError::write_failed);
+  }
 }
 
 void GuiApplication::PollDiagnosticExport() {
@@ -8374,8 +9587,12 @@ void GuiApplication::PollDiagnosticExport() {
       ui_->diagnostic_export.wait_for(0ms) != std::future_status::ready) return;
   feedback::ExportResult result{feedback::ExportError::write_failed};
   try { result = ui_->diagnostic_export.get(); } catch (...) {}
+  FinishDiagnosticExport(result.error);
+}
+
+void GuiApplication::FinishDiagnosticExport(feedback::ExportError error) {
   const char* message = "无法保存诊断包，请选择其他位置重试。";
-  switch (result.error) {
+  switch (error) {
     case feedback::ExportError::none:
       message = "诊断日志已导出，请将 ZIP 附到 GitHub Issue。"; break;
     case feedback::ExportError::no_logs:
@@ -8384,7 +9601,7 @@ void GuiApplication::PollDiagnosticExport() {
       message = "无法读取日志，请稍后重试。"; break;
     case feedback::ExportError::write_failed: break;
   }
-  const bool succeeded = result.error == feedback::ExportError::none;
+  const bool succeeded = error == feedback::ExportError::none;
   for (const auto& window : {ui_->main, ui_->wall}) {
     window->set_feedback_exporting(false);
     window->set_feedback_succeeded(succeeded);
@@ -8424,7 +9641,7 @@ void GuiApplication::SyncAudioPlayback() {
   std::shared_lock lock(remote_sessions_mutex_);
   for (const auto& [id, props] : remote_sessions_) {
     const bool allowed = !props->closing_ &&
-        props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+        props->connection_status_ == MiniRtcConnectionConnected &&
         props->audio_capture_button_pressed_ &&
         (props->stream_window_open_ || (wall_open && props->wall_managed_));
     if (props->audio_allowed_.exchange(allowed) != allowed)
@@ -8434,6 +9651,9 @@ void GuiApplication::SyncAudioPlayback() {
 }
 
 void GuiApplication::ReleasePressedInput(bool preserve_local_ui) {
+  ui_->pending_move.reset();
+  ui_->pointer_timer.stop();
+  ui_->next_pointer_send = {};
   {
     std::shared_lock lock(remote_sessions_mutex_);
     for (const auto& [_, session] : remote_sessions_) session->scroll_ = {};
@@ -8441,6 +9661,9 @@ void GuiApplication::ReleasePressedInput(bool preserve_local_ui) {
   ResetPointerMotion();
   keyboard_.ForceReleasePressedKeys();
   auto* view = FindStreamView(controlled_remote_id_);
+#ifndef __OHOS__
+  if (view) view->file_drag.reset();
+#endif
   if (view && ui_->gallery_control_id.empty()) EndGameMouse(*view);
   ReleasePressedMouseButtons();
   if (view && ui_->gallery_control_id.empty()) {
@@ -8449,33 +9672,52 @@ void GuiApplication::ReleasePressedInput(bool preserve_local_ui) {
   }
 }
 
-void GuiApplication::ReleasePressedMouseButtons(bool relative) {
+void GuiApplication::ReleasePressedMouseButtons(bool relative, int only_button) {
   for (int button : ui_->pressed_mouse_buttons) {
+    if (only_button && button != only_button) continue;
     RemoteAction action{};
     action.type = ControlType::mouse;
+    action.m = {};
     action.m.relative = relative;
     action.mouse_display = ui_->pointer_display;
     action.m.x = ui_->pointer_x;
     action.m.y = ui_->pointer_y;
-    action.m.flag = button == 1   ? MouseFlag::left_up
-                    : button == 2 ? MouseFlag::right_up
-                                  : MouseFlag::middle_up;
+    const auto flag = PointerButtonFlag(button, false);
+    if (!flag) continue;
+    action.m.flag = *flag;
     SendRemoteInput(action);
   }
-  ui_->pressed_mouse_buttons.clear();
+  if (only_button) ui_->pressed_mouse_buttons.erase(only_button);
+  else ui_->pressed_mouse_buttons.clear();
 }
 
-void GuiApplication::ReleaseControl(bool preserve_local_ui) {
+void GuiApplication::ReleaseInput(bool preserve_local_ui) {
   if (ui_->releasing_input) return;
   ui_->releasing_input = true;
+  clipboard_.SetInputCaptured(nullptr);
   focus_on_stream_window_ = false;
-  const auto gallery_target = ui_->gallery_control_id;
   devices_.StopKeyboardCapturer();
 #if defined(__linux__) && !defined(__OHOS__)
   keyboard_.SetWaylandSurface(nullptr);
   devices_.SetXWaylandKeyboardWindow(0);
 #endif
   ReleasePressedInput(preserve_local_ui);
+  if (auto props = FindRemoteSession(controlled_remote_id_)) {
+    ++props->input_generation_;
+    props->legacy_display_input_.DiscardPending();
+    props->clipboard_focused_ = false;
+  }
+  controlled_remote_id_.clear();
+  ui_->input_display = -1;
+  start_keyboard_capturer_ = false;
+  ui_->releasing_input = false;
+}
+
+void GuiApplication::ReleaseControl(bool preserve_local_ui) {
+  if (ui_->releasing_input) return;
+  auto gallery = FindRemoteSession(ui_->gallery_control_id);
+  if (gallery) gallery->clipboard_target_ = RemoteSession::ClipboardTarget::Inactive;
+  ReleaseInput(preserve_local_ui);
   gallery_group_control_id_.clear();
   ui_->wall->set_gallery_group_controlling(false);
   ui_->wall->set_gallery_remote_cursor_shape(
@@ -8483,20 +9725,11 @@ void GuiApplication::ReleaseControl(bool preserve_local_ui) {
   if (!ui_->gallery_control_id.empty()) {
     ui_->gallery_control_id.clear();
     ui_->wall->set_gallery_controlling(false);
-  }
-  if (auto props = FindRemoteSession(controlled_remote_id_)) {
-    ++props->input_generation_;
-    props->legacy_display_input_.DiscardPending();
-    props->clipboard_focused_ = false;
-    if (props->remote_id_ == gallery_target) {
-      props->control_mouse_ = ui_->gallery_previous_mouse_control;
-      props->enable_mouse_control_ = props->control_mouse_;
+    if (gallery) {
+      gallery->control_mouse_ = ui_->gallery_previous_mouse_control;
+      gallery->enable_mouse_control_ = gallery->control_mouse_;
     }
   }
-  controlled_remote_id_.clear();
-  ui_->input_display = -1;
-  start_keyboard_capturer_ = false;
-  ui_->releasing_input = false;
 }
 
 void GuiApplication::ShowGalleryWindow() {
@@ -8618,10 +9851,6 @@ void GuiApplication::SaveGalleryWindowState() {
       ui_->gallery_transition.Active()) return;
   const auto now = std::chrono::steady_clock::now();
   if (now - ui_->window_saved > 1s || exit_) {
-    const float scale = ui_->loaded_window_scale[1] > 0
-        ? ui_->loaded_window_scale[1]
-        : std::max(ui_->wall->window().scale_factor(), 1.0f);
-    const float connection_scale = std::max(ui_->main->window().scale_factor(), 1.0f);
     nlohmann::json state{{"version", 2},
                          {"tile_width", ui_->wall->get_gallery_tile_width()},
                          {"focus_rail_height", ui_->wall->get_gallery_focus_rail_height()},
@@ -8632,14 +9861,12 @@ void GuiApplication::SaveGalleryWindowState() {
       state["height"] = int(std::lround(ui_->gallery_window.wall_size->height));
     }
     if (ui_->gallery_window.wall_position) {
-      state["wall_x"] = ui_->gallery_window.wall_position->x / scale;
-      state["wall_y"] = ui_->gallery_window.wall_position->y / scale;
+      state["wall_x"] = ui_->gallery_window.wall_position->x;
+      state["wall_y"] = ui_->gallery_window.wall_position->y;
     }
     if (ui_->connection_window.connection_position) {
-      state["connection_x"] =
-          ui_->connection_window.connection_position->x / connection_scale;
-      state["connection_y"] =
-          ui_->connection_window.connection_position->y / connection_scale;
+      state["connection_x"] = ui_->connection_window.connection_position->x;
+      state["connection_y"] = ui_->connection_window.connection_position->y;
     }
     const auto text = state.dump();
     if (text != ui_->saved_window_signature &&
@@ -8964,6 +10191,13 @@ bool GuiApplication::DeleteGroup(const std::string& name) {
 void GuiApplication::GalleryAction(const std::string& action,
                                    const std::string& value,
                                    bool gallery_window) {
+  if (action == "input-focus") {
+    if (gallery_window && !ui_->gallery_control_id.empty()) {
+      ui_->gallery_video_focused = value == "gained";
+      SyncGalleryInputFocus();
+    }
+    return;
+  }
   using OperationState = SlintUi::BatchOperation::State;
   auto& wall = ui_->gallery;
   ui_->gallery_synced = {};
@@ -9064,12 +10298,14 @@ void GuiApplication::GalleryAction(const std::string& action,
     ReleasePressedInput();
     gallery_group_control_id_.clear();
     ui_->wall->set_gallery_group_controlling(false);
+    if (auto viewer = FindRemoteSession(ui_->gallery_control_id))
+      CaptureClipboard(viewer, RemoteSession::ClipboardTarget::Gallery);
   } else if (action == "control" || action == "group-control") {
     ReleaseControl();
     auto props = FindRemoteSession(value);
     if (value != ui_->gallery_focus || !props || props->view_only_ || !props->peer_ ||
         props->closing_ ||
-        props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+        props->connection_status_ != MiniRtcConnectionConnected)
       return;
     {
       std::lock_guard lock(props->gallery_frame_mutex_);
@@ -9077,19 +10313,27 @@ void GuiApplication::GalleryAction(const std::string& action,
           std::chrono::steady_clock::now() - props->gallery_frame_at_ > 5s)
         return;
     }
+    // Observe any pre-existing copy before selecting a new file recipient.
+    clipboard_.HandleLocalUpdate();
     ui_->gallery_previous_mouse_control = props->control_mouse_;
+    ui_->gallery_video_focused = true;
     ui_->gallery_control_id = props->remote_id_;
     controlled_remote_id_ = props->remote_id_;
     if (action == "group-control") gallery_group_control_id_ = props->remote_id_;
     ui_->wall->set_gallery_group_controlling(!gallery_group_control_id_.empty());
     props->control_mouse_ = true;
     props->enable_mouse_control_ = true;
-    props->clipboard_focused_ = true;
+    CaptureClipboard(props, gallery_group_control_id_.empty()
+                                ? RemoteSession::ClipboardTarget::Gallery
+                                : RemoteSession::ClipboardTarget::Inactive);
     // The gallery window FocusScope owns keyboard input. Native capture stays
     // off so local toolbar/menu events never leak into this remote session.
     start_keyboard_capturer_ = false;
 #if defined(__linux__) && !defined(__OHOS__)
     keyboard_.SetWaylandSurface(ui_->wall->window().wayland_surface());
+#endif
+#ifdef __APPLE__
+    devices_.UpdateMacRelayTarget(!ui_->gallery_transition.Active());
 #endif
     ui_->wall->set_gallery_controlling(true);
   } else if (action == "remove") {
@@ -9129,7 +10373,7 @@ void GuiApplication::GalleryAction(const std::string& action,
       for (const auto& id : ids) {
         if (auto props = FindRemoteSession(id);
             props && !props->closing_ &&
-            props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+            props->connection_status_ == MiniRtcConnectionConnected) {
           if (action == "mute") {
             MuteRemoteAudio(props);
           } else {
@@ -9224,26 +10468,19 @@ void GuiApplication::RestoreWindowGeometry(bool before_show,
   const bool wall_mode = gallery_window;
   const float compact_width = component->get_minimum_window_width();
   const float compact_height = component->get_minimum_window_height();
-  if (!before_show && ui_->loaded_window_scale[gallery_window] > 0) {
-    const float ratio = window.scale_factor() / ui_->loaded_window_scale[gallery_window];
-    if (placement.wall_position) {
-      placement.wall_position->x *= ratio;
-      placement.wall_position->y *= ratio;
-    }
-    if (placement.connection_position) {
-      placement.connection_position->x *= ratio;
-      placement.connection_position->y *= ratio;
-    }
-    ui_->loaded_window_scale[gallery_window] = 0;
-  }
-  auto target_size = placement.RestoreSize(wall_mode, window.scale_factor(),
-                                         compact_height, compact_width);
-  const auto& position = gallery_window
-                             ? placement.wall_position
-                             : placement.connection_position;
-  auto restore_position = position;
-  if (position) {
-    auto safe_position = *position;
+  const float scale = std::max(window.scale_factor(), 1.0f);
+  auto target_size = placement.RestoreSize(wall_mode, scale, compact_height, compact_width);
+  auto restore_position = placement.RestorePosition(wall_mode, scale, before_show);
+  if (restore_position) {
+#if defined(__APPLE__)
+    // Express the SDL desktop (AppKit points) and the requested anchor in
+    // the same pixel units as the client size for this observation.
+    const float bounds_scale = scale;
+#else
+    constexpr float bounds_scale = 1;
+#endif
+    const float x = restore_position->x * scale;
+    const float y = restore_position->y * scale;
     // Clamp the requested geometry, never a stale size read immediately
     // after set_size while the compositor is still applying constraints.
     auto safe_size = target_size;
@@ -9254,17 +10491,14 @@ void GuiApplication::RestoreWindowGeometry(bool before_show,
     for (int i = 0; displays && i < display_count; ++i) {
       SDL_Rect bounds{};
       if (!SDL_GetDisplayUsableBounds(displays[i], &bounds)) continue;
-#if defined(__APPLE__)
-      const float scale = window.scale_factor();
-      bounds.x *= scale;
-      bounds.y *= scale;
-      bounds.w *= scale;
-      bounds.h *= scale;
-#endif
-      if (i == 0) available = bounds;
-      if (position->x < bounds.x + bounds.w - 60 &&
-          position->x + int(safe_size.width) > bounds.x + 60 &&
-          position->y >= bounds.y && position->y < bounds.y + bounds.h - 60) {
+      bounds.x *= bounds_scale;
+      bounds.y *= bounds_scale;
+      bounds.w *= bounds_scale;
+      bounds.h *= bounds_scale;
+      if (!available.w) available = bounds;
+      const float inset = 60 * bounds_scale;
+      if (x < bounds.x + bounds.w - inset && x + safe_size.width > bounds.x + inset &&
+          y >= bounds.y && y < bounds.y + bounds.h - inset) {
         available = bounds;
         found = true;
         break;
@@ -9274,23 +10508,19 @@ void GuiApplication::RestoreWindowGeometry(bool before_show,
     // Preserve a reachable window's anchor, including intentional edge
     // placement. Only recover coordinates when its display is unavailable.
     if (!found && available.w > 0 && available.h > 0) {
-      const auto margin = uint32_t(32 * window.scale_factor());
-      const auto minimum = placement.RestoreSize(false, window.scale_factor(),
+      const auto margin = uint32_t(32 * scale);
+      const auto minimum = placement.RestoreSize(false, scale,
                                                compact_height, compact_width);
       safe_size.width = std::max(minimum.width,
           std::min(safe_size.width, uint32_t(available.w)));
       safe_size.height = std::max(minimum.height, std::min(
           safe_size.height, uint32_t(std::max(1, available.h - int(margin)))));
-      safe_position.x = std::clamp(
-          safe_position.x, available.x,
-          available.x + std::max(0, available.w - int(safe_size.width)));
-      safe_position.y = std::clamp(
-          safe_position.y, available.y,
-          available.y +
-              std::max(0, available.h - int(safe_size.height) - int(margin)));
+      restore_position->x = std::clamp(x, float(available.x),
+          float(available.x + std::max(0, available.w - int(safe_size.width)))) / scale;
+      restore_position->y = std::clamp(y, float(available.y),
+          float(available.y + std::max(0, available.h - int(safe_size.height) - int(margin)))) / scale;
       if (wall_mode) target_size = safe_size;
     }
-    restore_position = safe_position;
   }
   if (before_show) {
     float initial_y_offset = 0;
@@ -9302,8 +10532,19 @@ void GuiApplication::RestoreWindowGeometry(bool before_show,
     return;
   }
   const bool normal_restored = placement.NormalSizeRestored(current_size, target_size);
-  if (!normal_restored) window.set_size(target_size);
-  if (restore_position) window.set_position(*restore_position);
+  if (!normal_restored && current_size != target_size) window.set_size(target_size);
+  if (restore_position) {
+    const slint::PhysicalPosition target({
+        int32_t(std::lround(restore_position->x * scale)),
+        int32_t(std::lround(restore_position->y * scale))});
+    if (window.position() != target) {
+#if defined(__APPLE__)
+      window.set_position(*restore_position);
+#else
+      window.set_position(target);
+#endif
+    }
+  }
   if (normal_restored && wall_mode) {
     if (placement.wall_maximized &&
         !placement.wall_fullscreen) {
@@ -9317,6 +10558,8 @@ void GuiApplication::RestoreWindowGeometry(bool before_show,
 #if defined(__APPLE__)
       ConfigureMainWindowChrome(window.appkit_view(), true);
       SetGalleryWindowFullscreen(true);
+#elif defined(_WIN32)
+      ui_->wall_fullscreen.Set(*component, true);
 #else
       window.set_fullscreen(true);
 #endif
@@ -9340,6 +10583,10 @@ void GuiApplication::SyncWindowGeometry(bool gallery_window) {
 #else
   const bool fullscreen = window.is_fullscreen();
   const bool maximized = window.is_maximized();
+#endif
+#if defined(_WIN32)
+  if (gallery_window)
+    component->set_fullscreen_top_padding(ui_->wall_fullscreen.Update(window.win32_hwnd(), fullscreen));
 #endif
   if (!transitioning && placement.RecoverSizeMismatch(wall_mode, window.position(), current_size,
                                  window.scale_factor(), window.is_visible(),
@@ -9414,9 +10661,10 @@ void GuiApplication::SyncGallery() {
     // control. Followers can report different shapes without replacing it.
     auto controlled = FindRemoteSession(ui_->gallery_control_id);
     if (!visible || !controlled || controlled->closing_ ||
-        controlled->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+        controlled->connection_status_ != MiniRtcConnectionConnected) {
       ReleaseControl();
     } else {
+      if (!controlled_remote_id_.empty()) RestoreClipboardFocus(*controlled);
       HostPlatform platform;
       {
         std::lock_guard lock(controlled->remote_version_mutex_);
@@ -9454,6 +10702,8 @@ void GuiApplication::SyncGallery() {
       ui_->wall->set_gallery_fullscreen(fullscreen);
       transition.Cancel();
     } else
+#elif defined(_WIN32)
+    ui_->wall_fullscreen.Set(*ui_->wall, transition.Target());
 #else
     window.set_fullscreen(transition.Target());
 #endif
@@ -9538,6 +10788,7 @@ void GuiApplication::SyncGallery() {
   if (visible && ui_->wall->get_gallery_network_open() &&
       now - ui_->gallery_network_synced >= 1s) {
     ui_->gallery_network_synced = now;
+    ui_->wall->set_gallery_controller_system(UiText(PlatformVersion(ClientPlatform(), CROSSDESK_VERSION)));
     // This list follows live connections, independently of the wall's current
     // group and page. Never show saved, queued or still-connecting devices.
     std::vector<std::string> connected_ids;
@@ -9545,7 +10796,7 @@ void GuiApplication::SyncGallery() {
       std::shared_lock lock(remote_sessions_mutex_);
       for (const auto& [id, props] : remote_sessions_)
         if (props && !props->closing_ &&
-            props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+            props->connection_status_ == MiniRtcConnectionConnected)
           connected_ids.push_back(id);
     }
     std::sort(connected_ids.begin(), connected_ids.end());
@@ -9553,18 +10804,19 @@ void GuiApplication::SyncGallery() {
     for (const auto& id : connected_ids) {
       const auto props = FindRemoteSession(id);
       if (!props || props->closing_ ||
-          props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+          props->connection_status_ != MiniRtcConnectionConnected)
         continue;
       ui::GalleryNetworkDevice device{};
       device.name = UiText(name(props->DeviceRecordId()));
       device.id = UiText(props->lan_session_ ? endpoint(props->DeviceRecordId(), props)
                                              : FormatPeerId(id.c_str()));
+      const auto stats = props->net_traffic_stats_.Load();
       const auto mode = props->lan_session_ ? MiniRtcTraversalP2P : props->traversal_mode_.load();
-      device.mode = UiText(mode == MiniRtcTraversalMode::MiniRtcTraversalP2P
+      device.mode = UiText(mode == MiniRtcTraversalP2P
           ? tr("直连")
-          : mode == MiniRtcTraversalMode::MiniRtcTraversalUnknown
+          : mode == MiniRtcTraversalUnknown
               ? tr("等待统计")
-              : tr("中继"));
+              : tr("中继") + (stats.relay_protocol[0] ? " (" + std::string(stats.relay_protocol) + ")" : ""));
       device.inbound = device.outbound = device.loss = "—";
       device.video_latency = "—";
       // Prefer the wall's own frame path. An independently displayed stream
@@ -9582,10 +10834,14 @@ void GuiApplication::SyncGallery() {
           : UiText("—");
       device.fps = video.fps ? UiText(std::to_string(*video.fps) + " FPS") : UiText("—");
       const auto codecs = props->net_traffic_stats_.LoadVideoCodecs();
+      {
+        std::lock_guard lock(props->remote_version_mutex_);
+        device.host = UiText(PlatformVersion(props->remote_platform_, props->remote_app_version_));
+      }
+      device.capture = UiText(codecs.capture_method.empty() ? "—" : codecs.capture_method);
       device.encoder = UiText(codecs.remote_encoder.empty() ? "—" : codecs.remote_encoder);
       device.decoder = UiText(codecs.local_decoder.empty() ? "—" : codecs.local_decoder);
       const bool has_report = props->net_traffic_stats_.HasRecentReport(now);
-      const auto stats = props->net_traffic_stats_.Load();
       if (mode == MiniRtcTraversalP2P && has_report) {
         device.local_endpoint = UiText(stats.local_endpoint);
         device.remote_endpoint = UiText(stats.remote_endpoint);
@@ -9594,7 +10850,7 @@ void GuiApplication::SyncGallery() {
       // Missing/stale reports cannot confirm either encrypted or plaintext.
       device.encryption_known = has_report;
       device.encryption_enabled = has_report && stats.srtp_active;
-      if (mode != MiniRtcTraversalMode::MiniRtcTraversalUnknown && has_report) {
+      if (mode != MiniRtcTraversalUnknown && has_report) {
         device.inbound = UiText(FormatBitrate(stats.total_inbound_stats.bitrate));
         device.outbound = UiText(FormatBitrate(stats.total_outbound_stats.bitrate));
         // MiniRTC's total loss is a sum of media fractions, not an aggregate.
@@ -9658,9 +10914,6 @@ void GuiApplication::SyncGallery() {
         operation.state = OperationState::Finished;
         continue;
       }
-      if (operation.action == "connect" &&
-          session_cleanup_tasks_.count(operation.id))
-        continue;
       operation.started = now;
       operation.state = OperationState::Running;
       ++running;
@@ -9672,14 +10925,14 @@ void GuiApplication::SyncGallery() {
           MuteRemoteAudio(props);
         }
         const auto status = props ? props->connection_status_.load()
-                                  : MiniRtcConnectionStatus::MiniRtcConnectionClosed;
+                                  : MiniRtcConnectionClosed;
         const bool usable = props && props->peer_ && !props->closing_;
         const bool connecting = usable &&
-            (status == MiniRtcConnectionStatus::MiniRtcConnectionConnecting ||
-             status == MiniRtcConnectionStatus::MiniRtcConnectionGathering);
+            (status == MiniRtcConnectionConnecting ||
+             status == MiniRtcConnectionGathering);
         if (!signal_connected_ && !DetachedHostFrontend())
           operation.state = OperationState::Finished;
-        else if (!(usable && status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) &&
+        else if (!(usable && status == MiniRtcConnectionConnected) &&
                  (!connecting || operation.password)) {
           std::string password = operation.password.value_or("");
           bool remember = operation.remember_password;
@@ -9689,19 +10942,12 @@ void GuiApplication::SyncGallery() {
           }
           // Join itself determines availability. Background probes must never
           // overwrite the interactive page's single pending presence probe.
-          ConnectTo(operation.id, password.c_str(), remember, true, true);
+          ConnectTo(operation.id, password.c_str(), remember, true, {.background = true});
           props = FindRemoteSession(operation.id);
-          if (props && props->closing_) {
-            // ConnectTo retained these credentials in pending_reconnects_.
-            operation.password.reset();
-            operation.state = OperationState::Queued;
-            --running;
-            continue;
-          }
           operation.password.reset();
         }
       } else if (!props || !props->peer_ ||
-                 props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+                 props->connection_status_ != MiniRtcConnectionConnected) {
         operation.state = OperationState::Finished;
       } else if (operation.action == "file") {
         if (!transfers_.ProcessSelectedFile(operation.file, props,
@@ -9709,6 +10955,10 @@ void GuiApplication::SyncGallery() {
           operation.state = OperationState::Finished;
       }
       operation.session = props;
+    }
+    if (operation.action == "connect" && operation.state == OperationState::Running) {
+      if (pending_reconnects_.count(operation.id)) continue;
+      operation.session = FindRemoteSession(operation.id);
     }
     auto props = operation.session.lock();
     if (props && ui_->gallery_requested_auth == operation.id &&
@@ -9724,21 +10974,22 @@ void GuiApplication::SyncGallery() {
       else if (operation.action == "connect") {
         const auto status = props->connection_status_.load();
         const auto auth = props->connection_auth_.Get();
-        if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+        if (status == MiniRtcConnectionConnected)
           operation.state = OperationState::Finished;
         else if (auth.password_required && !auth.validating)
           operation.state = OperationState::AwaitingPassword;
-        else if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnecting &&
-                 status != MiniRtcConnectionStatus::MiniRtcConnectionGathering && !auth.validating)
+        else if (status != MiniRtcConnectionConnecting &&
+                 status != MiniRtcConnectionGathering && !auth.validating)
           operation.state = OperationState::Finished;
         else if (operation.state == OperationState::AwaitingPassword) {
           operation.state = OperationState::Running;
           operation.started = now;
-        } else if (now - operation.started > 30s) {
+        } else if (now - operation.started > 30s && !props->polling_join_) {
           operation.state = OperationState::Finished;
-          DisconnectSession(operation.id);
+          // The batch slot can finish while an admitted ID transport is still negotiating.
+          if (!props->join_attempt_) DisconnectSession(operation.id);
         }
-      } else if (props->connection_status_ != MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+      } else if (props->connection_status_ != MiniRtcConnectionConnected)
         operation.state = OperationState::Finished;
       else if (operation.action == "file") {
         std::lock_guard lock(props->file_transfer_.file_transfer_list_mutex_);
@@ -9761,7 +11012,7 @@ void GuiApplication::SyncGallery() {
   // removing the queued request, outside iteration over batch_operations.
   if (!next_lan_endpoint.empty())
     ui_->wall->invoke_request_lan_connection(UiText(next_lan_endpoint), UiText(next_lan_password),
-                                             remember_lan_password);
+                                             remember_lan_password, false);
   SaveGalleryWindowState();
 
   auto& wall = ui_->gallery;
@@ -9854,7 +11105,7 @@ void GuiApplication::SyncGallery() {
       tile.host_name = UiText(props->remote_host_name_);
     }
     tile.connected = props &&
-                     props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+                     props->connection_status_ == MiniRtcConnectionConnected &&
                      !props->closing_;
     const auto online = device_presence_cache_.GetOnline(id);
     tile.online = tile.connected || online.value_or(false);
@@ -9869,8 +11120,14 @@ void GuiApplication::SyncGallery() {
                  operation.state == OperationState::Queued;
         });
     // A queued retry takes precedence over errors from the previous session.
-    if (queued)
+    if (pending_reconnects_.count(id))
+      tile.status = UiText(tr("正在清理上一次连接…"));
+    else if (queued)
       tile.status = UiText(tr("队列中"));
+    else if (const auto failure = reconnect_errors_.find(id); failure != reconnect_errors_.end())
+      tile.status = UiText(tr(failure->second.message));
+    else if (props && props->join_error_)
+      tile.status = UiText(tr(props->join_error_));
     else if (props && props->connection_auth_.Get().password_required)
       tile.status = UiText(tr("需要密码"));
     else if (props && !tile.connected)
@@ -9882,7 +11139,7 @@ void GuiApplication::SyncGallery() {
           ? gallery_viewport : gallery_preview_viewport;
       props->gallery_preview_width_ =
           std::max({320, viewport.width, viewport.height});
-      std::lock_guard lock(props->gallery_frame_mutex_);
+      std::unique_lock lock(props->gallery_frame_mutex_);
       if (props->gallery_rgba_) {
         auto& cached = ui_->gallery_previews[id];
         if (cached.sequence != props->gallery_sequence_ ||
@@ -9899,6 +11156,10 @@ void GuiApplication::SyncGallery() {
         tile.frame = cached.image;
         tile.has_frame = true;
         tile.stale = now - props->gallery_frame_at_ > 5s;
+        const int display = props->gallery_display_;
+        lock.unlock();
+        // Cursor feedback can move independently of the cached video frame.
+        if (!tile.stale) cached.UpdateCursor(*props, display, use_remote_cursor, tile);
         tile.status =
             UiText(tile.stale ? tr("画面已停留")
                               : tr("只读预览"));
@@ -9908,7 +11169,7 @@ void GuiApplication::SyncGallery() {
   };
   for (size_t i = 0; i < ids.size(); ++i) {
     const auto props = FindRemoteSession(ids[i]);
-    if (props && props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+    if (props && props->connection_status_ == MiniRtcConnectionConnected &&
         !props->closing_) {
       ++connected;
     }
@@ -9945,7 +11206,7 @@ void GuiApplication::SyncGallery() {
       const auto props = FindRemoteSession(id);
       device.endpoint = UiText(endpoint(id, props));
       device.connected = props && !props->closing_ &&
-                         props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+                         props->connection_status_ == MiniRtcConnectionConnected;
       if (device.connected) {
         selected_audio_available = true;
         selected_audio_muted &= !props->audio_capture_button_pressed_;
@@ -9966,7 +11227,7 @@ void GuiApplication::SyncGallery() {
         ui_->gallery_selected_model->set_row_data(i, device);
     }
   auto& pending_previews = ui_->gallery_pending_previews;
-  std::vector<std::shared_ptr<RemoteSession>> legacy_refreshes;
+  std::vector<std::pair<std::shared_ptr<RemoteSession>, int>> legacy_refreshes;
   auto& bandwidth_demands = ui_->gallery_bandwidth_demands;
   pending_previews.clear();
   bandwidth_demands.clear();
@@ -9991,6 +11252,7 @@ void GuiApplication::SyncGallery() {
       }
       const bool connected = props->connection_status_ == MiniRtcConnectionConnected;
       const auto* view = FindStreamView(id);
+      if (!view) props->selected_display_ = props->display_windows_.Poll(now).current;
       const bool stream_visible = view && view->Visible() && props->stream_window_open_;
       const bool preview_visible = preview_ids.count(gallery_id);
       const bool primary_visible = stream_visible || preview_visible;
@@ -9998,8 +11260,8 @@ void GuiApplication::SyncGallery() {
       const bool primary_presented = (!stream_visible || view->window->get_has_frame()) &&
           (!preview_visible || (cached != ui_->gallery_previews.end() && cached->second.session.lock() == props));
       if (!connected || !props->preview_subscription_supported_) {
-        if (PrimaryFrameRefreshDue(*props, connected && primary_visible, primary_presented, now))
-          legacy_refreshes.push_back(props);
+        const int slot = PrimaryFrameRefreshTarget(*props, connected && primary_visible, primary_presented, now);
+        if (slot >= 0) legacy_refreshes.emplace_back(props, slot);
       } else {
         if (wall_mode && !ui_->gallery_hidden_active_ids.count(gallery_id))
           props->wall_managed_ = true;
@@ -10041,9 +11303,9 @@ void GuiApplication::SyncGallery() {
           demand.max_bitrate_bps = 0;
           if (props->wall_managed_ && demand.fps > 0) {
             bandwidth = {
-                gallery::PreviewBandwidthDemand::Estimate(
-                    demand.width, demand.height,
-                    demand.fps == 60 ? demand.frame_rate : demand.fps),
+                demand.width, demand.height,
+                demand.fps == 60 ? std::max(1, demand.frame_rate) : demand.fps,
+                static_cast<MiniRtcVideoQuality>(demand.quality),
                 stream_visible || (visible && ui_->gallery_focus == gallery_id)};
           }
         }
@@ -10054,10 +11316,9 @@ void GuiApplication::SyncGallery() {
   }
   const auto& allocations = ui_->gallery_bandwidth_allocator.Allocate(
       bandwidth_demands, wall.stream_settings.bandwidth_mbps * 1'000'000);
-  for (const auto& props : legacy_refreshes)
-    RequestDisplayKeyFrame(*props, props->selected_display_.load());
+  for (const auto& [props, slot] : legacy_refreshes) RequestDisplayKeyFrame(*props, slot);
   for (size_t i = 0; i < pending_previews.size(); ++i) {
-    if (bandwidth_demands[i].desired_bps == 0) continue;
+    if (bandwidth_demands[i].fps == 0) continue;
     auto& demand = pending_previews[i].demand;
     // Quantize down to avoid resending subscriptions for sub-kbit rounding.
     const int bitrate = allocations[i] / 1000 * 1000;
@@ -10067,9 +11328,13 @@ void GuiApplication::SyncGallery() {
   for (auto& pending : pending_previews) {
     auto& props = pending.props;
     auto& demand = pending.demand;
-    if (PrimaryFrameRefreshDue(*props, demand.fps > 0 && pending.primary_visible,
-                               pending.primary_presented, now))
-      RequestDisplayKeyFrame(*props, props->selected_display_.load());
+    // A frame already in flight when we paused can repopulate received_display_.
+    // Only a fresh frame should stop keyframe retries after resuming video.
+    if (demand.fps > 0 && props->preview_requested_.request_id && props->preview_requested_.fps == 0)
+      props->received_display_ = -1;
+    const int slot = PrimaryFrameRefreshTarget(*props, demand.fps > 0 && pending.primary_visible,
+                                               pending.primary_presented, now);
+    if (slot >= 0) RequestDisplayKeyFrame(*props, slot);
     std::lock_guard lock(props->video_settings_mutex_);
     const bool acknowledged = props->confirmed_frame_rate_.PreviewAcknowledged(props->preview_request_);
     if (pending.needs_sync || !demand.SameSettings(props->preview_requested_) ||
@@ -10093,6 +11358,7 @@ void GuiApplication::SyncGallery() {
 }
 
 void GuiApplication::Cleanup() {
+  drain_keyboard_.reset();
   // Deactivate queued presentation work before sessions/renderers are released.
   // This covers every platform: the wakeup may be invoked from a decoder thread
   // that outlives the window.
@@ -10113,6 +11379,7 @@ void GuiApplication::Cleanup() {
   if (windows_service_worker_) windows_service_worker_->Reset();
 #endif
 #if defined(__linux__) && !defined(__OHOS__)
+  HeadlessConsole::Instance().BindServers({});
   HeadlessConsole::Instance().BindSettings(nullptr, {}, {});
 #endif
   if (!ui_) {
@@ -10121,7 +11388,7 @@ void GuiApplication::Cleanup() {
   }
   ui_->file_dialog_lifetime.reset();
 #if _WIN32
-  CancelReceiveFolderDialog();
+  CancelWindowsPathDialog();
 #endif
 #if defined(__APPLE__)
   CancelNativeFileDialog();

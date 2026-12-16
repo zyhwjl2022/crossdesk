@@ -468,4 +468,82 @@
     <string name="text_30e6acee013bae58" formatted="false">"Виртуальный микрофон на удалённом компьютере недоступен. Проверьте его аудиоустройства и повторите попытку."</string>
     <string name="text_a4348376c4aaa42e" formatted="false">"Микрофон недоступен. Проверьте устройство ввода по умолчанию и разрешение на доступ к микрофону на этом компьютере."</string>
     <string name="text_151d2bfd6318f62f" formatted="false">"Не удалось подключить микрофон. Нажмите, чтобы повторить попытку."</string>
+    <string name="text_44fb814b166ed6ae" formatted="false">"Тема оформления"</string>
+    <string name="text_484092c739e4a3f9" formatted="false">"Как в системе"</string>
+    <string name="text_300cb577254eaa90" formatted="false">"Светлая"</string>
+    <string name="text_29edc1452effafa6" formatted="false">"Тёмная"</string>
+    <string name="text_942ec7468150ec6c" formatted="false">"Автосинхронизация текста в обе стороны"</string>
+    <string name="text_90d6c18906df36df" formatted="false">"Только в этом сеансе. При возврате в приложение новый скопированный текст отправляется на удалённый компьютер. Скопированный там текст заменяет содержимое местного буфера обмена."</string>
+    <string name="text_f3c32e652f6592d1" formatted="false">"Передача файлов"</string>
+    <string name="text_f35129ee041021b1" formatted="false">"В очереди"</string>
+    <string name="text_f28461bb49c85647" formatted="false">"Завершено"</string>
+    <string name="text_28384d7afd2e4fa6" formatted="false">"Ошибка"</string>
+    <string name="text_6bdb4435095e5d28" formatted="false">"Сохранение…"</string>
+    <string name="text_98bf23eaa25755d3" formatted="false">"Обработано: {0}/{1}"</string>
+    <string name="text_7a8c946f6070b30c" formatted="false">"Не удалось: {0}"</string>
+    <string name="text_f19f31f1b0abe41d" formatted="false">"Закрепить указатель виртуальной мыши"</string>
+    <string name="text_0650ffea68a34cf3" formatted="false">"Закрепить указатель"</string>
+    <string name="text_b6cd8dc78a0aa7dd" formatted="false">"За указателем"</string>
+    <string name="text_2e567e3045bf92aa" formatted="false">"Обратить прокрутку"</string>
+    <string name="text_c7b97577fad7a3bd" formatted="false">"Идентификатор устройства и выбранные сохраненные пароли доступа шифруются с помощью хранилища ключей Android. Записи подключений сохраняются только локально и не включаются в резервную копию устройства. При завершении сеанса приложение удаляет из кеша текст удалённого буфера обмена. Оставайтесь в сеансе с помощью «картинка в картинке» или подключенных уведомлений после выхода из приложения и отключайтесь внутри приложения или уведомлений."</string>
+    <string name="text_e81c126513d33985" formatted="false">"В полноэкранном сеансе экран поворачивается вместе с телефоном, даже если поворот заблокирован в системе. Отключите эту настройку, чтобы зафиксировать текущую ориентацию."</string>
+    <string name="text_d2f8a08c376d2e9f" formatted="false">"Колесо мыши"</string>
+    <string name="text_9ec9daaf1a540f60" formatted="false">"Коснитесь для щелчка средней кнопкой, проведите вверх или вниз для прокрутки или удерживайте и перетаскивайте средней кнопкой."</string>
+    <string name="text_fadb1cd6229d3aee" formatted="false">"Изменить пароль подключения"</string>
+    <string name="text_16626407276da961" formatted="false">"Изменить пароль разблокировки"</string>
+    <string name="text_4245a5c3538c7dd2" formatted="false">"Пароль: 1–6 латинских букв или цифр"</string>
+    <string name="text_cf5aed850da24113" formatted="false">"Пароль: ровно 6 латинских букв или цифр. Регистр учитывается."</string>
+    <string name="text_98874e2d43f106db" formatted="false">"Подключитесь по этому имени хоста с включённым параметром «Запомнить пароль», чтобы проверить устройство."</string>
+    <string name="text_36e1671c92084544" formatted="false">"Подтвердите использование сохранённого пароля для этой учётной записи Windows"</string>
+    <string name="text_aeb20e126961be55" formatted="false">"Не удалось сохранить пароль. Проверьте системное хранилище учётных данных и повторите попытку."</string>
+    <string name="text_78d080e88e501132" formatted="false">"При следующем подключении выберите «Сохранить пароль», чтобы использовать пароль разблокировки."</string>
+    <string name="text_c82836c9ca9b3b38" formatted="false">"Чтобы освободить мышь, нажмите Ctrl+Alt+Enter или коснитесь плавающей кнопки"</string>
+    <string name="text_8e12e4cc7831176f" formatted="false">"Не удалось захватить мышь для игры"</string>
+    <string name="text_43de059481c7c684" formatted="false">"Пустая раскладка"</string>
+    <string name="text_7345d127b36e33a0" formatted="false">"Джойстик"</string>
+    <string name="text_7be0d8216f325b13" formatted="false">"Добавить элемент управления"</string>
+    <string name="text_df29d41a73d0a06d" formatted="false">"Нажмите +, чтобы добавить элементы управления, или название раскладки, чтобы сменить профиль"</string>
+    <string name="text_d536afe77907ed12" formatted="false">"Переместить панель редактирования вверх или вниз"</string>
+    <string name="text_6b123c2fba3b96af" formatted="false">"Включён режим просмотра"</string>
+    <string name="text_2391171042ac2f97" formatted="false">"Блокировка после отключения всех управляющих устройств"</string>
+    <string name="text_563e96f5c3806409" formatted="false">"Заблокировать и отключиться"</string>
+    <string name="text_cb448b26e6e4220f" formatted="false">"Устройством пользуются другие управляющие устройства"</string>
+    <string name="text_03a6c091cc4ad892" formatted="false">"Запрашивается блокировка экрана…"</string>
+    <string name="text_10da4d058869f01c" formatted="false">"Не удалось заблокировать экран. Заблокируйте его вручную перед отключением."</string>
+    <string name="text_7ed8f91d833e03eb" formatted="false">"Только через ретранслятор"</string>
+    <string name="text_46fb6889281c6f75" formatted="false">"Управляющее устройство"</string>
+    <string name="text_19e8822a72232927" formatted="false">"Удалённое устройство"</string>
+    <string name="text_1a18594eba52255c" formatted="false">"Способ захвата"</string>
+    <string name="text_2ab3a057860d525f" formatted="false">"Касание — левый щелчок, движение пальца перемещает указатель, удержание позволяет перетаскивать. Двумя пальцами коснитесь для правого щелчка, проведите для прокрутки или измените расстояние между ними для масштабирования. Тремя пальцами перемещайте увеличенное изображение."</string>
+    <string name="text_330ea7cdc7670ecd" formatted="false">"Скопировать на это устройство"</string>
+    <string name="text_c572d3ac29a35d0e" formatted="false">"Вставить с этого устройства"</string>
+    <string name="text_e05216884f299694" formatted="false">"Вставить на пульт"</string>
+    <string name="text_3c02b8f7027fc0eb" formatted="false">"Размер текста в буфере обмена превышает 128 КиБ."</string>
+    <string name="text_7f0fc27034b520a0" formatted="false">"Удаленный текст скопирован."</string>
+    <string name="text_2cf2fd55b6881321" formatted="false">"Удаленное сообщение еще не получено."</string>
+    <string name="text_22eedb0c11e246f8" formatted="false">"Прокручивайте удалённую страницу двумя пальцами. Перемещайте увеличенное изображение тремя пальцами."</string>
+    <string name="text_1bf57f669878ccd8" formatted="false">"Удалённый сеанс Windows заблокирован"</string>
+    <string name="text_97fc2b6662998620" formatted="false">"Пароль учётной записи Windows"</string>
+    <string name="text_0ac54aad5a72790d" formatted="false">"Ввести ПИН-код на экране входа Windows"</string>
+    <string name="text_5c1aeb0a14f91cb4" formatted="false">"У этой учётной записи нет пароля"</string>
+    <string name="text_81246e8192d8257f" formatted="false">"В следующий раз входить автоматически"</string>
+    <string name="text_70fba17fffb72f1a" formatted="false">"Разблокировать"</string>
+    <string name="text_924b2fb6ad4b55d9" formatted="false">"Не удалось отправить пароль Windows."</string>
+    <string name="text_1ed6f914cf7c7f0d" formatted="false">"Windows отклонила пароль учётной записи. Закройте это сообщение и на удалённом экране входа повторите попытку или выберите ПИН-код."</string>
+    <string name="text_6093cc0f76fa7643" formatted="false">"Не удалось обновить пароль Windows в локальном хранилище."</string>
+    <string name="text_b11cda782c2e1622" formatted="false">"Сохранить на этом компьютере для разблокировки учётной записи на устройстве."</string>
+    <string name="text_6da8ff97c7e512b0" formatted="false">"Завершите разблокировку на удалённом экране входа."</string>
+    <string name="text_4421bcd0ad937f6c" formatted="false">"Не удалось загрузить. Нажмите, чтобы повторить попытку."</string>
+    <string name="text_114d0f9ac6993d81" formatted="false">"Файлы на ПК"</string>
+    <string name="text_4673a23061656125" formatted="false">"Скачать"</string>
+    <string name="text_de7b72a3f8525fba" formatted="false">"Диски"</string>
+    <string name="text_963f3b5d1c4fa20a" formatted="false">"На уровень выше"</string>
+    <string name="text_aee88743413144a2" formatted="false">"Обновить"</string>
+    <string name="text_8413b6cec2bea3f4" formatted="false">"Папка пуста"</string>
+    <string name="text_6bff6a717a8c4fe8" formatted="false">"Домой"</string>
+    <string name="text_163a0d24c50fcbf2" formatted="false">"Просмотр файлов недоступен. Отправьте файлы с компьютера."</string>
+    <string name="text_45f5dfb2c9262c74" formatted="false">"Не удалось скачать. Повторите попытку."</string>
+    <string name="text_589de1433cbfdab4" formatted="false">"История передач"</string>
+    <string name="text_990f283d1b1d7b57" formatted="false">"Передач пока нет"</string>
+    <string name="text_95d30bca39245514" formatted="false">"Выбрано: {0}"</string>
 </resources>

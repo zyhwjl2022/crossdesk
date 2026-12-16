@@ -244,8 +244,8 @@ struct SessionFunctionBar: View {
     }
 
     private func click(left: Bool) {
-        mouse.setVirtualButton(left: left, down: true)
-        mouse.setVirtualButton(left: left, down: false)
+        mouse.setVirtualButton(left ? .left : .right, down: true)
+        mouse.setVirtualButton(left ? .left : .right, down: false)
     }
 }
 

@@ -66,6 +66,7 @@ typedef struct {
   double rttMilliseconds;
   BOOL srtpActive;
   CrossDeskTraversalMode traversalMode;
+  char relayProtocol[8];
 } CrossDeskNetworkStats;
 
 @protocol CrossDeskRTCBridgeDelegate <NSObject>
@@ -97,10 +98,16 @@ typedef struct {
  supportsVideoSettings:(BOOL)supportsVideoSettings
  supportsHighFrameRate:(BOOL)supportsHighFrameRate
      supportsTextInput:(BOOL)supportsTextInput
+        prefersImeKeys:(nullable NSNumber *)prefersImeKeys
  supportsRelativeMouse:(BOOL)supportsRelativeMouse
    supportsNativeTouch:(BOOL)supportsNativeTouch
-   supportsMicrophone:(BOOL)supportsMicrophone;
-- (void)rtcBridge:(CrossDeskRTCBridge *)bridge microphoneRequest:(uint32_t)request
+     supportsNativePen:(BOOL)supportsNativePen
+    supportsMicrophone:(BOOL)supportsMicrophone
+      lockOnDisconnect:(nullable NSNumber *)lockOnDisconnect
+ otherControllersConnected:(BOOL)otherControllersConnected;
+- (void)rtcBridge:(CrossDeskRTCBridge *)bridge windowsUnlock:(NSString *)state
+           target:(NSString *)target allowBlank:(BOOL)allowBlank;
+- (void)rtcBridge:(CrossDeskRTCBridge *)bridge disconnectLockResult:(uint32_t)requestID accepted:(BOOL)accepted;- (void)rtcBridge:(CrossDeskRTCBridge *)bridge microphoneRequest:(uint32_t)request
           sharing:(BOOL)sharing error:(NSString *)error;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didReceiveVideoSettingsQuality:(NSInteger)quality
@@ -144,11 +151,14 @@ typedef struct {
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didSendPrivacyRequest:(uint32_t)requestID success:(BOOL)success;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
-    didUpdateFileTransfer:(NSString *)fileName
-                 progress:(double)progress
-                  sending:(BOOL)sending;
+    didReceiveFileBrowser:(NSData *)event;
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
-    didReceiveFileAtURL:(NSURL *)fileURL;
+    didUpdateFile:(uint32_t)fileID
+             name:(NSString *)name
+         progress:(double)progress
+          sending:(BOOL)sending
+     completedURL:(nullable NSURL *)completedURL
+    NS_SWIFT_NAME(rtcBridge(_:didUpdateFile:name:progress:sending:completedURL:));
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
     didUpdateNetworkStats:(CrossDeskNetworkStats)stats
              localDecoder:(NSString *)decoder
@@ -156,7 +166,7 @@ typedef struct {
            remoteEndpoint:(NSString *)remoteEndpoint
     NS_SWIFT_NAME(rtcBridge(_:didUpdateNetworkStats:localDecoder:localEndpoint:remoteEndpoint:));
 - (void)rtcBridge:(CrossDeskRTCBridge *)bridge
-    didUpdateRemoteVideoEncoder:(NSString *)encoder;
+    didUpdateRemoteVideoEncoder:(NSString *)encoder captureMethod:(NSString *)captureMethod;
 @end
 
 /// Objective-C++ boundary around the native MiniRTC C API.
@@ -164,6 +174,12 @@ typedef struct {
 /// All MiniRTC ownership and calls are serialized internally. Delegate methods
 /// are delivered on the main queue so SwiftUI never touches callback threads.
 @interface CrossDeskRTCBridge : NSObject
+- (instancetype)init NS_UNAVAILABLE;
+/// Delivers owned PCM on the player's serial queue, independently of UI delegates.
+- (instancetype)initWithAudioQueue:(dispatch_queue_t)queue
+                      audioHandler:(void (^)(NSData *pcm, NSTimeInterval receivedAt))handler;
+@property(nonatomic) BOOL viewOnly;
+@property(atomic) BOOL windowsUnlockPending;
 + (NSString *)gameLayout:(NSString *)request NS_SWIFT_NAME(gameLayout(_:));
 + (NSString *)historyEndpoint:(NSString *)host port:(NSInteger)port NS_SWIFT_NAME(historyEndpoint(_:port:));
 + (BOOL)isDomainEndpoint:(NSString *)input NS_SWIFT_NAME(isDomainEndpoint(_:));
@@ -185,6 +201,7 @@ typedef struct {
                          preference:(NSInteger)preference
                           requestID:(uint32_t)requestID
     NS_SWIFT_NAME(sendVideoSettings(quality:frameRate:preference:requestID:));
+- (void)requestDisconnectLock:(uint32_t)requestID;
 - (void)sendDisplayResolution:(NSInteger)displayID
                   displayKey:(NSString *)displayKey
                        width:(NSInteger)width
@@ -202,7 +219,11 @@ typedef struct {
                  password:(NSString *)password
               expectedKey:(NSString *)expectedKey
                     saved:(BOOL)saved
+            windowsUnlock:(BOOL)windowsUnlock
+               forceRelay:(BOOL)forceRelay
        displayResolutions:(NSData *)displayResolutions;
+- (void)submitWindowsUnlock:(NSString *)target password:(NSString *)password blank:(BOOL)blank
+                 completion:(void (^)(BOOL))completion;
 - (void)disconnect;
 // Close both session and signaling peers, including automatic reconnection.
 - (void)verifySignaling;
@@ -228,8 +249,9 @@ typedef struct {
 + (BOOL)activatePlaybackAudio;
 - (void)setMicrophoneRequest:(uint32_t)request windows:(BOOL)windows;
 - (void)setAudioEnabled:(BOOL)enabled;
-- (void)sendClipboardText:(NSString *)text;
-- (void)sendFileAtURL:(NSURL *)fileURL;
+- (void)sendClipboardText:(NSString *)text completion:(void (^)(BOOL success))completion;
+- (void)browseFiles:(NSData *)request NS_SWIFT_NAME(browseFiles(_:));
+- (uint32_t)sendFileAtURL:(NSURL *)fileURL NS_SWIFT_NAME(sendFile(at:));
 - (void)sendSecureAttentionSequence;
 - (void)sendPrivacyCommand:(BOOL)enable
                       lock:(BOOL)lock

@@ -19,12 +19,11 @@ struct NativeVideoView: UIViewRepresentable {
     let pictureInPicture: RemotePictureInPicture
 
     func makeUIView(context: Context) -> SampleBufferVideoView {
-        let view = SampleBufferVideoView(frame: .zero)
-        pictureInPicture.attach(view)
-        return view
+        SampleBufferVideoView(frame: .zero)
     }
 
     func updateUIView(_ uiView: SampleBufferVideoView, context: Context) {
+        pictureInPicture.attach(uiView)
         // Background frames go straight from the RTC delegate to the display
         // layer: SwiftUI does not promise view updates while backgrounded.
         guard scenePhase != .background, !pictureInPicture.isPaused else { return }
@@ -43,6 +42,17 @@ struct NativeVideoView: UIViewRepresentable {
 /// not fabricate silent audio or repeatedly request background task time.
 final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
                                     AVPictureInPictureSampleBufferPlaybackDelegate {
+    private static let automaticStartKey = "crossdesk.mobile.auto-picture-in-picture"
+    /// Off by default: this fork keeps picture in picture manual, entered from
+    /// the session menu, unless the user asks for it.
+    @Published var automaticStartEnabled = UserDefaults.standard.object(forKey: automaticStartKey) as? Bool ?? false {
+        didSet {
+            UserDefaults.standard.set(automaticStartEnabled, forKey: Self.automaticStartKey)
+            updateController()
+        }
+    }
+
+    private let audioQueue: DispatchQueue
     private var controller: AVPictureInPictureController?
     private var videoView: SampleBufferVideoView?
     private var sessionActive = false
@@ -59,6 +69,11 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
     var didStop: (() -> Void)?
     var failed: (() -> Void)?
 
+    init(audioQueue: DispatchQueue) {
+        self.audioQueue = audioQueue
+        super.init()
+    }
+
     var isRendering: Bool {
         sessionActive && !paused && (starting || controller?.isPictureInPictureActive == true)
     }
@@ -67,28 +82,56 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
     var isActive: Bool { controller?.isPictureInPictureActive == true }
 
     func attach(_ view: SampleBufferVideoView) {
-        guard videoView !== view else { return }
-        // No controller is created here. PiP only exists once the user asks for
-        // it from the menu, so nothing can open a window while the app goes to
-        // the background. A stale one from a previous view is dropped.
-        teardownController()
+        guard sessionActive, videoView !== view else { return }
+        removeController()
         videoView = view
     }
 
     func beginSession() {
         guard !sessionActive else { return }
         sessionActive = true
-        paused = false
-        // PiP needs an active playback session even when the remote is muted.
-        // There is no generated audio: only received desktop audio is played.
-        // Keep the session in play-and-record when the microphone is forwarding;
-        // setting playback here would cut the capture off.
-        if !CrossDeskRTCBridge.activatePlaybackAudio() {
-            NSLog("CrossDesk could not activate Picture in Picture audio session")
-        }
-        controller?.canStartPictureInPictureAutomaticallyFromInline = false
-        controller?.invalidatePlaybackState()
     }
+
+    private func updateController() {
+        // The inline auto-start flag alone does not unregister full-screen video from PiP.
+        guard automaticStartEnabled, sessionActive else {
+            removeController()
+            return
+        }
+        guard controller == nil, let videoView, AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        // PiP needs audio even when muted. Serialize activation with playback
+        // and disconnect so the first frame never waits on AVAudioSession.
+        audioQueue.async { [weak self, weak videoView] in
+            if !CrossDeskRTCBridge.activatePlaybackAudio() {
+                NSLog("CrossDesk could not activate Picture in Picture audio session")
+            }
+            DispatchQueue.main.async {
+                guard let self, let videoView, self.videoView === videoView,
+                      self.sessionActive, self.automaticStartEnabled, self.controller == nil else { return }
+                self.installController(for: videoView)
+            }        }
+    }
+
+    private func installController(for videoView: SampleBufferVideoView) {
+        let source = AVPictureInPictureController.ContentSource(
+            sampleBufferDisplayLayer: videoView.videoLayer, playbackDelegate: self)
+        let controller = AVPictureInPictureController(contentSource: source)
+        self.controller = controller
+        controller.delegate = self
+        controller.requiresLinearPlayback = true
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.invalidatePlaybackState()
+    }
+
+    private func removeController() {
+        let previous = controller
+        controller = nil
+        starting = false
+        paused = false
+        previous?.delegate = nil
+        previous?.canStartPictureInPictureAutomaticallyFromInline = false
+        previous?.stopPictureInPicture()
+        previous?.contentSource = nil    }
 
     func endSession() {
         sessionActive = false
@@ -100,6 +143,7 @@ final class RemotePictureInPicture: NSObject, AVPictureInPictureControllerDelega
         controller?.invalidatePlaybackState()
         teardownController()
         _ = videoView?.display(nil, isActive: false)
+        videoView = nil
     }
 
     func didBecomeActive() {

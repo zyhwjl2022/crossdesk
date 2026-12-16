@@ -38,9 +38,9 @@
     <string name="text_00554b17c432937e" formatted="false">"Einzelheiten zur Ankündigung"</string>
     <string name="text_2428420e407fe2e8" formatted="false">"Insgesamt "</string>
     <string name="text_d977c7568cc5201e" formatted="false">"Insgesamt {0} Artikel ·{1} ungelesene Artikel"</string>
-    <string name="text_52d25a9e30ba94f1" formatted="false">"Ungefähr"</string>
+    <string name="text_52d25a9e30ba94f1" formatted="false">"Über"</string>
     <string name="text_459c1e980c1c8ce2" formatted="false">"Über CrossDesk"</string>
-    <string name="text_390a95b65eb33052" formatted="false">"Ungefähr, es gibt eine neue Version"</string>
+    <string name="text_390a95b65eb33052" formatted="false">"Über – neue Version verfügbar"</string>
     <string name="text_3fd47edce45b3603" formatted="false">"Schließen"</string>
     <string name="text_56a18c93e12fdc4e" formatted="false">"Bedienbügel schließen"</string>
     <string name="text_4eb0565cc4658d7f" formatted="false">"Privatsphäre-Bildschirm deaktivieren"</string>
@@ -100,7 +100,7 @@
     <string name="text_8051ec2a0f80d127" formatted="false">"Gesendet, bitte am entfernten Ende einfügen"</string>
     <string name="text_c28d86acbedba3b6" formatted="false">"Hintergrund-Keep-Alive ist aktiviert, wechselnde Anwendungen können die Verbindung weiterhin aufrechterhalten"</string>
     <string name="text_506409ec08cb2a79" formatted="false">"Hintergrund-Keepalive aktiviert, um Verbindungsbenachrichtigungen zurückzugeben oder zu trennen"</string>
-    <string name="text_521e65ffc7d0ff2d" formatted="false">"Zugegeben"</string>
+    <string name="text_521e65ffc7d0ff2d" formatted="false">"Erteilt"</string>
     <string name="text_efdd1a47e4beb2f9" formatted="false">"Lesen"</string>
     <string name="text_1f672b9b18d18e87" formatted="false">"Verbunden "</string>
     <string name="text_9c05d9d7fa1b0abd" formatted="false">"Mit Server verbunden"</string>
@@ -165,7 +165,7 @@
     <string name="text_94bc3d40defef3e9" formatted="false">"Nicht autorisiert"</string>
     <string name="text_4d0680f9efaef147" formatted="false">"Ungelesen"</string>
     <string name="text_d1fcb66a323a16f5" formatted="false">"Server nicht verbunden · Klicken Sie, um es erneut zu versuchen"</string>
-    <string name="text_7eea7966c0b746c5" formatted="false">"Diese Anwendung verwendet OpenFEC zur Vorwärtsfehlerkorrektur unterCeCILL-C1.0, was eingeschränkte Garantien und Haftungsbeschränkungen bietet. Einzelheiten finden Sie in der vollständigen Lizenz."</string>
+    <string name="text_7eea7966c0b746c5" formatted="false">"Diese Anwendung verwendet OpenFEC zur Vorwärtsfehlerkorrektur unter CeCILL-C 1.0, was eingeschränkte Garantien und Haftungsbeschränkungen bietet. Einzelheiten finden Sie in der vollständigen Lizenz."</string>
     <string name="text_c611b4e50b0dbc08" formatted="false">"Lokale ID "</string>
     <string name="text_97d10220f08dd7fc" formatted="false">"Lokale ID {0}"</string>
     <string name="text_fc18a78418c04350" formatted="false">"Dieses Gerät dient ausschließlich zur Steuerung anderer Geräte und hat kein Zugriffspasswort."</string>
@@ -468,4 +468,82 @@
     <string name="text_30e6acee013bae58" formatted="false">"Das virtuelle Mikrofon auf dem entfernten Computer ist nicht verfügbar. Dort die Audiogeräte prüfen und erneut versuchen."</string>
     <string name="text_a4348376c4aaa42e" formatted="false">"Mikrofon nicht verfügbar. Standardeingang und Mikrofonberechtigung auf diesem Computer prüfen."</string>
     <string name="text_151d2bfd6318f62f" formatted="false">"Mikrofonverbindung fehlgeschlagen. Zum Wiederholen klicken."</string>
+    <string name="text_44fb814b166ed6ae" formatted="false">"Design"</string>
+    <string name="text_484092c739e4a3f9" formatted="false">"Systemstandard"</string>
+    <string name="text_300cb577254eaa90" formatted="false">"Hell"</string>
+    <string name="text_29edc1452effafa6" formatted="false">"Dunkel"</string>
+    <string name="text_942ec7468150ec6c" formatted="false">"Zwischenablagetext automatisch in beide Richtungen synchronisieren"</string>
+    <string name="text_90d6c18906df36df" formatted="false">"Nur für diese Sitzung. Bei der Rückkehr zur App wird neu kopierter Text an den Remotecomputer gesendet. Dort kopierter Text überschreibt die lokale Zwischenablage."</string>
+    <string name="text_f3c32e652f6592d1" formatted="false">"Dateiübertragungen"</string>
+    <string name="text_f35129ee041021b1" formatted="false">"In Warteschlange"</string>
+    <string name="text_f28461bb49c85647" formatted="false">"Abgeschlossen"</string>
+    <string name="text_28384d7afd2e4fa6" formatted="false">"Fehlgeschlagen"</string>
+    <string name="text_6bdb4435095e5d28" formatted="false">"Wird gespeichert…"</string>
+    <string name="text_98bf23eaa25755d3" formatted="false">"Verarbeitet: {0}/{1}"</string>
+    <string name="text_7a8c946f6070b30c" formatted="false">"Fehlgeschlagen: {0}"</string>
+    <string name="text_f19f31f1b0abe41d" formatted="false">"Virtuellen Mauszeiger fixieren"</string>
+    <string name="text_0650ffea68a34cf3" formatted="false">"Zeiger fixieren"</string>
+    <string name="text_b6cd8dc78a0aa7dd" formatted="false">"Zeiger folgen"</string>
+    <string name="text_2e567e3045bf92aa" formatted="false">"Scrollrichtung umkehren"</string>
+    <string name="text_c7b97577fad7a3bd" formatted="false">"Geräteidentität und ausgewählte gespeicherte Zugangskennwörter werden mit Android Keystore verschlüsselt. Verbindungsdatensätze werden nur lokal gespeichert und sind nicht in der Gerätesicherung enthalten. Die App löscht am Sitzungsende den zwischengespeicherten Text der entfernten Zwischenablage. Bleiben Sie mit Bild-in-Bild- oder verbundenen Benachrichtigungen in der Sitzung, nachdem Sie die App verlassen haben, und trennen Sie die Verbindung innerhalb der App oder der Benachrichtigungen."</string>
+    <string name="text_e81c126513d33985" formatted="false">"In Vollbildsitzungen dreht sich der Bildschirm mit dem Smartphone, auch wenn die Drehung im System gesperrt ist. Deaktivieren Sie diese Option, um die aktuelle Ausrichtung zu sperren."</string>
+    <string name="text_d2f8a08c376d2e9f" formatted="false">"Mausrad"</string>
+    <string name="text_9ec9daaf1a540f60" formatted="false">"Tippen für einen Mittelklick, nach oben oder unten wischen zum Scrollen oder gedrückt halten und mit der mittleren Maustaste ziehen."</string>
+    <string name="text_fadb1cd6229d3aee" formatted="false">"Verbindungspasswort bearbeiten"</string>
+    <string name="text_16626407276da961" formatted="false">"Entsperrpasswort bearbeiten"</string>
+    <string name="text_4245a5c3538c7dd2" formatted="false">"Verwenden Sie 1–6 Buchstaben (A–Z, a–z) oder Ziffern (0–9)"</string>
+    <string name="text_cf5aed850da24113" formatted="false">"Verwenden Sie genau 6 Buchstaben (A–Z, a–z) oder Ziffern (0–9). Groß- und Kleinschreibung beachten."</string>
+    <string name="text_98874e2d43f106db" formatted="false">"Verbinden Sie sich mit diesem Hostnamen und wählen Sie „Passwort merken“, um das Gerät zu prüfen."</string>
+    <string name="text_36e1671c92084544" formatted="false">"Gespeichertes Passwort für dieses Windows-Konto verwenden?"</string>
+    <string name="text_aeb20e126961be55" formatted="false">"Passwort konnte nicht gespeichert werden. Prüfen Sie den Anmeldedatenspeicher und versuchen Sie es erneut."</string>
+    <string name="text_78d080e88e501132" formatted="false">"Wähle bei der nächsten Verbindung „Passwort speichern“, um das Passwort für den Sperrbildschirm zu verwenden."</string>
+    <string name="text_c82836c9ca9b3b38" formatted="false">"Drücke Ctrl+Alt+Enter oder tippe auf die schwebende Taste, um die Maus freizugeben"</string>
+    <string name="text_8e12e4cc7831176f" formatted="false">"Spielmaus konnte nicht erfasst werden"</string>
+    <string name="text_43de059481c7c684" formatted="false">"Leeres Layout"</string>
+    <string name="text_7345d127b36e33a0" formatted="false">"Steuerknüppel"</string>
+    <string name="text_7be0d8216f325b13" formatted="false">"Steuerelement hinzufügen"</string>
+    <string name="text_df29d41a73d0a06d" formatted="false">"Auf + tippen, um Steuerelemente hinzuzufügen, oder auf den Namen, um das Layout zu wechseln"</string>
+    <string name="text_d536afe77907ed12" formatted="false">"Bearbeitungsleiste nach oben oder unten verschieben"</string>
+    <string name="text_6b123c2fba3b96af" formatted="false">"Nur-Ansicht-Modus ist aktiv"</string>
+    <string name="text_2391171042ac2f97" formatted="false">"Sperrt, sobald alle steuernden Geräte getrennt sind"</string>
+    <string name="text_563e96f5c3806409" formatted="false">"Sperren und trennen"</string>
+    <string name="text_cb448b26e6e4220f" formatted="false">"Andere Geräte steuern dieses Gerät gerade"</string>
+    <string name="text_03a6c091cc4ad892" formatted="false">"Bildschirmsperre wird angefordert…"</string>
+    <string name="text_10da4d058869f01c" formatted="false">"Bildschirmsperre fehlgeschlagen. Sperren Sie den Bildschirm vor dem Trennen manuell."</string>
+    <string name="text_7ed8f91d833e03eb" formatted="false">"Relaisverbindung erzwingen"</string>
+    <string name="text_46fb6889281c6f75" formatted="false">"Controller"</string>
+    <string name="text_19e8822a72232927" formatted="false">"Host"</string>
+    <string name="text_1a18594eba52255c" formatted="false">"Erfassungsmethode"</string>
+    <string name="text_2ab3a057860d525f" formatted="false">"Zum Linksklicken tippen, zum Bewegen des Zeigers wischen, zum Ziehen gedrückt halten und bewegen. Mit zwei Fingern tippen für einen Rechtsklick, wischen zum Scrollen oder zusammen- und auseinanderziehen zum Zoomen. Die vergrößerte Ansicht mit drei Fingern verschieben."</string>
+    <string name="text_330ea7cdc7670ecd" formatted="false">"Auf dieses Gerät kopieren"</string>
+    <string name="text_c572d3ac29a35d0e" formatted="false">"Von diesem Gerät einfügen"</string>
+    <string name="text_e05216884f299694" formatted="false">"Auf Fernbedienung einfügen"</string>
+    <string name="text_3c02b8f7027fc0eb" formatted="false">"Der Text in der Zwischenablage ist größer als 128 KiB"</string>
+    <string name="text_7f0fc27034b520a0" formatted="false">"Remote-Text kopiert"</string>
+    <string name="text_2cf2fd55b6881321" formatted="false">"Remote-Text noch nicht empfangen"</string>
+    <string name="text_22eedb0c11e246f8" formatted="false">"Mit zwei Fingern auf dem entfernten Bildschirm scrollen. Das vergrößerte Bild mit drei Fingern verschieben."</string>
+    <string name="text_1bf57f669878ccd8" formatted="false">"Die Windows-Remotesitzung ist gesperrt"</string>
+    <string name="text_97fc2b6662998620" formatted="false">"Windows-Kontokennwort"</string>
+    <string name="text_0ac54aad5a72790d" formatted="false">"PIN auf dem Windows-Anmeldebildschirm eingeben"</string>
+    <string name="text_5c1aeb0a14f91cb4" formatted="false">"Dieses Konto hat kein Kennwort"</string>
+    <string name="text_81246e8192d8257f" formatted="false">"Nächstes Mal automatisch anmelden"</string>
+    <string name="text_70fba17fffb72f1a" formatted="false">"Entsperren"</string>
+    <string name="text_924b2fb6ad4b55d9" formatted="false">"Das Windows-Kennwort konnte nicht gesendet werden."</string>
+    <string name="text_1ed6f914cf7c7f0d" formatted="false">"Windows hat das Kontokennwort abgelehnt. Schließen Sie diese Meldung und versuchen Sie es auf dem Remote-Anmeldebildschirm erneut oder wählen Sie dort die PIN aus."</string>
+    <string name="text_6093cc0f76fa7643" formatted="false">"Das Windows-Kennwort im lokalen Anmeldedatenspeicher konnte nicht aktualisiert werden."</string>
+    <string name="text_b11cda782c2e1622" formatted="false">"Auf diesem Computer speichern, um das Konto auf dem Gerät zu entsperren."</string>
+    <string name="text_6da8ff97c7e512b0" formatted="false">"Schließen Sie die Entsperrung am entfernten Anmeldebildschirm ab."</string>
+    <string name="text_4421bcd0ad937f6c" formatted="false">"Der Ladevorgang ist fehlgeschlagen. Klicken Sie hier, um es erneut zu versuchen"</string>
+    <string name="text_114d0f9ac6993d81" formatted="false">"Remotedateien"</string>
+    <string name="text_4673a23061656125" formatted="false">"Herunterladen"</string>
+    <string name="text_de7b72a3f8525fba" formatted="false">"Laufwerke"</string>
+    <string name="text_963f3b5d1c4fa20a" formatted="false">"Nach oben"</string>
+    <string name="text_aee88743413144a2" formatted="false">"Aktualisieren"</string>
+    <string name="text_8413b6cec2bea3f4" formatted="false">"Leerer Ordner"</string>
+    <string name="text_6bff6a717a8c4fe8" formatted="false">"Startordner"</string>
+    <string name="text_163a0d24c50fcbf2" formatted="false">"Remotezugriff auf Dateien nicht verfügbar. Senden Sie die Dateien vom Computer aus."</string>
+    <string name="text_45f5dfb2c9262c74" formatted="false">"Download fehlgeschlagen. Erneut versuchen."</string>
+    <string name="text_589de1433cbfdab4" formatted="false">"Übertragungsverlauf"</string>
+    <string name="text_990f283d1b1d7b57" formatted="false">"Noch keine Übertragungen"</string>
+    <string name="text_95d30bca39245514" formatted="false">"{0} ausgewählt"</string>
 </resources>

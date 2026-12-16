@@ -118,7 +118,7 @@ private struct RemoteKeyboardHost: UIViewControllerRepresentable {
 }
 
 final class RemoteKeyboardController: UIViewController, ObservableObject {
-    let editor: RemoteTextInputView
+    let editor = RemoteTextInputView()
     let inputBar: RemoteKeyboardInputBar
     var geometry: RemoteKeyboardGeometry?
     var animatePresentation = true
@@ -128,9 +128,6 @@ final class RemoteKeyboardController: UIViewController, ObservableObject {
     private var animationsEnabledBeforePresentation: Bool?
 
     init() {
-        let editor = RemoteTextInputView()
-        editor.automaticallyFocus = false
-        self.editor = editor
         self.inputBar = RemoteKeyboardInputBar()
         super.init(nibName: nil, bundle: nil)
     }
@@ -171,6 +168,15 @@ final class RemoteKeyboardController: UIViewController, ObservableObject {
             backdrop.trailingAnchor.constraint(equalTo: host.trailingAnchor),
             backdrop.bottomAnchor.constraint(equalTo: host.bottomAnchor)
         ])
+        for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidChangeFrameNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged),
+                                                   name: name, object: nil)
+        }
+    }
+
+    @objc private func keyboardFrameChanged() {
+        // Sample the toolbar and layout guide together on the next layout pass.
+        view.setNeedsLayout()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -234,6 +240,11 @@ final class RemoteKeyboardController: UIViewController, ObservableObject {
     func stop() {
         guard acceptingInput else { return }
         acceptingInput = false
+        NotificationCenter.default.removeObserver(self)
+        if geometry?.systemInputBar === inputBar {
+            geometry?.systemInputBar = nil
+            geometry?.refreshCoveredFrames()
+        }
         finishKeyboardPresentation()
         editor.stop()
         inputBar.switchKeyboard = nil
@@ -526,6 +537,7 @@ final class RemoteKeyboardInputBar: UIView {
 /// the insertion point. Nothing typed at the old location may be rewritten there.
 final class RemoteKeyboardInputContext: ObservableObject {
     weak var editor: RemoteTextInputView?
+    weak var physicalKeyboard: RemotePhysicalKeyboard?
 
     func remoteFocusWillChange() {
         editor?.finishInputContext()
@@ -571,7 +583,6 @@ final class RemoteTextInputView: UITextField, UITextFieldDelegate {
         super.didMoveToWindow()
         if window != nil && acceptingInput && automaticallyFocus { becomeFirstResponder() }
     }
-
     override func caretRect(for position: UITextPosition) -> CGRect { .zero }
     override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] { [] }
 

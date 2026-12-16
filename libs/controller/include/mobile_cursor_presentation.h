@@ -10,7 +10,6 @@
 #include <remote_cursor_presentation.h>
 #include <remote_cursor_bitmap.h>
 
-#include <algorithm>
 #include <chrono>
 #include <optional>
 
@@ -27,7 +26,15 @@ struct MobileCursorPresentation {
     if (!unsequenced && sequence && static_cast<int32_t>(state.seq - *sequence) <= 0)
       return false;
     sequence = state.seq;
-    last_state = state;
+    CursorState merged = state;
+    // Appearance-only packets do not move the last reported hotspot.
+    if (!state.position_update) {
+      merged.position_valid = last_state.position_valid;
+      merged.display_id = last_state.display_id;
+      merged.x = last_state.x;
+      merged.y = last_state.y;
+    }
+    last_state = merged;
     embedded = state.render_mode == CursorRenderMode::embedded;
     policy.Observe(state, Now());
     return true;
@@ -47,24 +54,8 @@ struct MobileCursorPresentation {
     return found ? *found : nullptr;
   }
 
-  // Source pixels per mobile logical unit. Measure the painted pixels so a
-  // padded cursor and a tightly packed one have the same visible size.
   static float DisplayScale(const CapturedCursorImage& image) {
-    constexpr float visible_edge = 15.f;
-    uint32_t left = image.width, top = image.height, right = 0, bottom = 0;
-    for (uint32_t y = 0; y < image.height; ++y) {
-      for (uint32_t x = 0; x < image.width; ++x) {
-        if (!image.rgba[(y * image.width + x) * 4 + 3]) continue;
-        left = std::min(left, x);
-        top = std::min(top, y);
-        right = std::max(right, x + 1);
-        bottom = std::max(bottom, y + 1);
-      }
-    }
-    const auto canvas_edge = std::max(image.width, image.height);
-    const auto painted_edge = right > left ? std::max(right - left, bottom - top) : canvas_edge;
-    // Bound the backing image even for a single painted pixel on a large canvas.
-    return std::max(painted_edge / visible_edge, canvas_edge / float(kMaxCursorImageEdge));
+    return CursorPixelsPerLogicalUnit(image, 15.f);
   }
 
   void NoteInput() { policy.NoteInput(Now()); }

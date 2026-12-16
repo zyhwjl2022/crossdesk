@@ -3,7 +3,6 @@
 
 #include <slint-platform.h>
 
-#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -40,12 +39,70 @@ class TestPlatform : public slint::platform::Platform {
     return result;
   }
 };
+
+// Exercise the Windows 10 caption even on hosts with native caption buttons.
+bool VerifyWindowsCaption(TestPlatform& backend) {
+  auto stream = crossdesk::ui::StreamWindow::create();
+  auto& window = stream->window();
+  stream->set_windows_titlebar(true);
+  stream->global<crossdesk::ui::WindowsTitlebarTheme>().set_native_buttons(false);
+  stream->set_displays(std::make_shared<slint::VectorModel<slint::SharedString>>(
+      std::vector{slint::SharedString("Display 1"), slint::SharedString("Display 2")}));
+  window.dispatch_resize_event(slint::LogicalSize({1280, 720}));
+  stream->show();
+  std::vector<std::string> actions;
+  stream->on_minimize_stream_window([&] { actions.emplace_back("minimize"); });
+  stream->on_toggle_maximize_stream_window([&] { actions.emplace_back("toggle"); });
+  stream->on_close_stream_window([&] { actions.emplace_back("close"); });
+  for (bool maximized : {false, true}) {
+    const float height = maximized ? 23.f : 31.f;
+    stream->set_window_maximized(maximized);
+    stream->set_windows_caption_height(height);
+    backend.adapter->Render();
+    if (stream->get_video_area_top() != height) {
+      std::cerr << "Video starts at " << stream->get_video_area_top() << " instead of " << height << '\n';
+      return false;
+    }
+    const float width = stream->get_windows_buttons_width() / 3;
+    for (int i = 0; i < 3; ++i) {
+      const float x = 1280 - (2.5f - i) * width;
+      const int offset = int(height / 2) * 1280 + int(x);
+      // All three icons cross the centerline. Green also distinguishes a
+      // white glyph from the red Close button after a pointer click.
+      const auto& pixels = backend.adapter->pixels;
+      bool visible = false;
+      for (int dx = -5; dx <= 5; ++dx)
+        visible |= std::abs(pixels[offset + dx].g - pixels[offset - 10].g) > 64;
+      if (!visible) {
+        std::cerr << "Missing caption glyph " << i << " at height " << height << '\n';
+        return false;
+      }
+      const slint::LogicalPosition center({x, height / 2});
+      window.dispatch_pointer_press_event(center, slint::PointerEventButton::Left);
+      window.dispatch_pointer_release_event(center, slint::PointerEventButton::Left);
+    }
+    if (actions != std::vector<std::string>{"minimize", "toggle", "close"}) {
+      std::cerr << "Unexpected caption actions at height " << height << '\n';
+      return false;
+    }
+    actions.clear();
+  }
+  stream->set_fullscreen_enabled(true);
+  const bool hidden = stream->get_video_area_top() == 0 && stream->get_windows_tabs_width() == 0;
+  if (!hidden) std::cerr << "Fullscreen caption must not occupy space\n";
+  stream->hide();
+  return hidden;
+}
 }  // namespace
 
 int main() {
   auto platform = std::make_unique<TestPlatform>();
   auto* backend = platform.get();
   slint::platform::set_platform(std::move(platform));
+  if (!VerifyWindowsCaption(*backend)) {
+    std::cerr << "Windows caption buttons and video must follow the current caption height\n";
+    return 1;
+  }
   auto stream = crossdesk::ui::StreamWindow::create();
   auto& adapter = *backend->adapter;
   stream->window().dispatch_resize_event(slint::LogicalSize({1280, 720}));
@@ -125,15 +182,13 @@ int main() {
       }
     }
   }
-  // A 4:3 source in the 16:9 window produces pillarboxes. Its physical
-  // resolution is double the decoded resolution in each dimension.
+  // A 4:3 source in the 16:9 window produces pillarboxes.
   stream->set_has_frame(true);
   stream->set_remote_cursor_active(true);
   stream->set_remote_cursor_frame_width(1920);
   stream->set_remote_cursor_frame_height(1440);
-  stream->set_remote_cursor_display_width(1920);
-  stream->set_remote_cursor_display_height(1440);
-  stream->set_remote_cursor_scale_factor(2.0f);
+  constexpr float scale = 21.f / 32.f;
+  stream->set_remote_cursor_bitmap_scale(scale);
   stream->set_remote_cursor_image_width(32);
   stream->set_remote_cursor_image_height(32);
   stream->set_remote_cursor_hotspot_x(12);
@@ -142,8 +197,6 @@ int main() {
   for (auto& pixel : cursor_pixels) pixel = {255, 0, 0, 255};
   stream->set_remote_cursor_image(slint::Image(std::move(cursor_pixels)));
   stream->set_remote_cursor_use_bitmap(true);
-  const float scale = std::min(stream->get_video_area_width() / 3840,
-                               stream->get_video_area_height() / 2880);
   const auto red = [&](int x, int y) {
     const auto pixel = adapter.pixels[(int(top) + y) * 1280 + x];
     return pixel.r == 255 && pixel.g == 0 && pixel.b == 0;
@@ -154,14 +207,14 @@ int main() {
       std::abs(stream->get_remote_cursor_draw_y() - (320 - 8 * scale)) > 0.01f ||
       std::abs(stream->get_remote_cursor_draw_width() - 32 * scale) > 0.01f ||
       !red(640, 320)) {
-    std::cerr << "Remote bitmap must align its hotspot with the pointer and scale with the display\n";
+    std::cerr << "Remote bitmap must align its scaled hotspot with the pointer\n";
     return 1;
   }
-  stream->set_remote_cursor_display_width(0);
-  stream->set_remote_cursor_display_height(0);
+  stream->set_remote_cursor_frame_width(3840);
+  stream->set_remote_cursor_frame_height(2880);
   tick();
   if (std::abs(stream->get_remote_cursor_draw_width() - 32 * scale) > 0.01f) {
-    std::cerr << "Missing display metadata must retain the source bitmap scale\n";
+    std::cerr << "Changing stream resolution must preserve the on-screen cursor size\n";
     return 1;
   }
   const slint::LogicalPosition first({640, top + 320});
@@ -344,13 +397,11 @@ int main() {
   detached->set_suppress_local_cursor(false);
   if (detached->get_local_cursor_hidden()) return 1;
   // A separate bitmap follows the local hotspot immediately, including when
-  // the video stays static. The physical display is twice the decoded size.
+  // the video stays static.
   detached->set_remote_cursor_image(stream->get_remote_cursor_image());
   detached->set_remote_cursor_hotspot_x(8);
   detached->set_remote_cursor_hotspot_y(8);
-  detached->set_remote_cursor_display_width(288);
-  detached->set_remote_cursor_display_height(512);
-  detached->set_remote_cursor_scale_factor(2);
+  detached->set_remote_cursor_bitmap_scale(scale);
   auto& display_adapter = *backend->adapter;
   const auto display_red = [&](int x, int y) {
     const auto pixel = display_adapter.pixels[y * 1280 + x];
@@ -359,7 +410,7 @@ int main() {
   move(640, 360);
   display_adapter.Render();
   if (!detached->get_native_cursor_wants_bitmap() || !display_red(636, 356) || display_red(631, 351)) {
-    std::cerr << "The detached cursor bitmap must use its hotspot and display scale\n";
+    std::cerr << "The detached cursor bitmap must use its scaled hotspot\n";
     return 1;
   }
   move(690, 360);
@@ -389,8 +440,6 @@ int main() {
   stream->set_remote_cursor_suppressed(false);
   stream->set_remote_cursor_frame_width(144);
   stream->set_remote_cursor_frame_height(256);
-  stream->set_remote_cursor_display_width(288);
-  stream->set_remote_cursor_display_height(512);
   position.valid = true;
   position.x = position.y = 0.5f;
   stream->set_host_cursor(position);

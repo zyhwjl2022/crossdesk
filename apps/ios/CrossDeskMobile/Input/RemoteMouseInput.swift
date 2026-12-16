@@ -21,11 +21,11 @@ final class RemoteMouseInput: ObservableObject {
     /// button state rather than a gesture recogniser: the long press can be
     /// declined for several reasons, but the button being down is the truth.
     @Published private(set) var leftHeld = false
-    private var virtualLeft = false
-    private var virtualRight = false
+    enum Button: Int { case left = 1, right = 2, middle = 4 }
+    private var virtualButtons = 0
     private(set) var hardwareButtons: Int = 0
     private var buttons: Int {
-        hardwareButtons | (gestureLeft || virtualLeft ? 1 : 0) | (virtualRight ? 2 : 0)
+        hardwareButtons | virtualButtons | (gestureLeft ? 1 : 0)
     }
 
     private func sendChanges(from previous: Int) {
@@ -46,7 +46,7 @@ final class RemoteMouseInput: ObservableObject {
         sendChanges(from: previous)
     }
 
-    var hasVirtualButton: Bool { virtualLeft || virtualRight }
+    var hasVirtualButton: Bool { virtualButtons != 0 }
 
     /// Normalized region currently on screen. When the picture is zoomed in the
     /// pointer must stay inside it: a pointer parked on a part that is scrolled
@@ -80,6 +80,11 @@ final class RemoteMouseInput: ObservableObject {
         position(x: Float(point.x), y: Float(point.y))
     }
 
+    func setVirtualPointerBounds(_ bounds: CGRect, initial: CGPoint) {
+        virtualPointerBounds = bounds
+        let point = (virtualPointer ?? initial).clamped(to: bounds)
+        if virtualPointer != point { virtualPointer = point }
+    }
     func moveVirtualPointer(by delta: CGSize, sendMove: Bool = true) {
         guard let point = virtualPointer, viewportSize.width > 0, viewportSize.height > 0 else { return }
         // Clamp to the visible region too: the arrow and the mouse pad follow this
@@ -99,15 +104,16 @@ final class RemoteMouseInput: ObservableObject {
         sendChanges(from: previous)
     }
 
-    func setVirtualButton(left: Bool, down: Bool) {
-        guard (left ? virtualLeft : virtualRight) != down else { return }
+    func setVirtualButton(_ button: Button, down: Bool) {
+        let bit = button.rawValue
+        guard (virtualButtons & bit != 0) != down else { return }
         if down {
             setGestureLeft(false)
             revision &+= 1
         }
         aimVirtualPointer()
         let previous = buttons
-        if left { virtualLeft = down } else { virtualRight = down }
+        if down { virtualButtons |= bit } else { virtualButtons &= ~bit }
         sendChanges(from: previous)
     }
 
@@ -129,8 +135,9 @@ final class RemoteMouseInput: ObservableObject {
         leftHeld = false
         setHardwareButtons(0)
         setGestureLeft(false)
-        setVirtualButton(left: true, down: false)
-        setVirtualButton(left: false, down: false)
+        setVirtualButton(.left, down: false)
+        setVirtualButton(.right, down: false)
+        setVirtualButton(.middle, down: false)
         revision &+= 1
         cancelSurfaceInput?()
         didCancel?()

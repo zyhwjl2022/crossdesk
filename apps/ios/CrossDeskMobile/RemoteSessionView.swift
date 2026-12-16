@@ -1657,12 +1657,25 @@ private struct FloatingSessionMenu: View {
 
     @ViewBuilder private var menuContent: some View {
         if page == .videoSettings {
-            FloatingVideoSettings(session: session)
+            menuVideoSettings
         } else if page == .networkStats {
-            FloatingNetworkStatistics(snapshot: displayedNetworkSnapshot,
-                                      frameSize: displayedFrameSize,
-                                      endpointsExpanded: $endpointsExpanded)
+            menuNetworkStats
         } else {
+            menuControls
+        }
+    }
+
+    @ViewBuilder private var menuVideoSettings: some View {
+        FloatingVideoSettings(session: session)
+    }
+
+    @ViewBuilder private var menuNetworkStats: some View {
+        FloatingNetworkStatistics(snapshot: displayedNetworkSnapshot,
+                                  frameSize: displayedFrameSize,
+                                  endpointsExpanded: $endpointsExpanded)
+    }
+
+    @ViewBuilder private var menuControls: some View {
             VStack(spacing: 9) {
                 LazyVGrid(columns: columns, spacing: 7) {
                     if session.isConnected {
@@ -1817,7 +1830,6 @@ private struct FloatingSessionMenu: View {
                     }
                 }
             }
-        }
     }
 
     private var disconnectButton: some View {

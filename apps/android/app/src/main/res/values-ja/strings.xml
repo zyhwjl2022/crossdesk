@@ -100,7 +100,7 @@
     <string name="text_8051ec2a0f80d127" formatted="false">"送信されました。リモート側で貼り付けてください"</string>
     <string name="text_c28d86acbedba3b6" formatted="false">"バックグラウンドキープアライブが有効になり、アプリケーションを切り替えて接続を維持し続けることができます。"</string>
     <string name="text_506409ec08cb2a79" formatted="false">"バックグラウンドキープアライブを有効にして、接続通知を返すか接続を切断することができます"</string>
-    <string name="text_521e65ffc7d0ff2d" formatted="false">"認められる"</string>
+    <string name="text_521e65ffc7d0ff2d" formatted="false">"許可済み"</string>
     <string name="text_efdd1a47e4beb2f9" formatted="false">"読む"</string>
     <string name="text_1f672b9b18d18e87" formatted="false">"接続されました "</string>
     <string name="text_9c05d9d7fa1b0abd" formatted="false">"サーバーに接続しました"</string>
@@ -165,7 +165,7 @@
     <string name="text_94bc3d40defef3e9" formatted="false">"無許可"</string>
     <string name="text_4d0680f9efaef147" formatted="false">"未読"</string>
     <string name="text_d1fcb66a323a16f5" formatted="false">"サーバーが接続されていません · クリックして再試行してください"</string>
-    <string name="text_7eea7966c0b746c5" formatted="false">"このアプリケーションは、限定保証を提供し、責任を制限するCeCILL-C1.0 に基づく前方誤り訂正にOpenFECを使用します。詳細については、完全なライセンスを参照してください。"</string>
+    <string name="text_7eea7966c0b746c5" formatted="false">"このアプリケーションは、限定保証を提供し、責任を制限するCeCILL-C 1.0 に基づく前方誤り訂正にOpenFECを使用します。詳細については、完全なライセンスを参照してください。"</string>
     <string name="text_c611b4e50b0dbc08" formatted="false">"ローカルID "</string>
     <string name="text_97d10220f08dd7fc" formatted="false">"ローカルID{0}"</string>
     <string name="text_fc18a78418c04350" formatted="false">"この端末は他の端末を操作するためのもので、アクセスパスワードはありません。"</string>
@@ -468,4 +468,82 @@
     <string name="text_30e6acee013bae58" formatted="false">"リモートのコンピュータで仮想マイクを使用できません。そちらのオーディオデバイスを確認して再試行してください。"</string>
     <string name="text_a4348376c4aaa42e" formatted="false">"このマイクを使用できません。このコンピュータの既定の入力デバイスとマイクの権限を確認してください。"</string>
     <string name="text_151d2bfd6318f62f" formatted="false">"マイクを接続できません。クリックして再試行してください。"</string>
+    <string name="text_44fb814b166ed6ae" formatted="false">"外観テーマ"</string>
+    <string name="text_484092c739e4a3f9" formatted="false">"システム設定"</string>
+    <string name="text_300cb577254eaa90" formatted="false">"ライト"</string>
+    <string name="text_29edc1452effafa6" formatted="false">"ダーク"</string>
+    <string name="text_942ec7468150ec6c" formatted="false">"クリップボードのテキストを双方向に自動同期"</string>
+    <string name="text_90d6c18906df36df" formatted="false">"今回のセッションのみ有効です。アプリに戻ると、新しくコピーしたテキストが送信されます。リモートでコピーしたテキストはこの端末のクリップボードを上書きします。"</string>
+    <string name="text_f3c32e652f6592d1" formatted="false">"ファイル転送"</string>
+    <string name="text_f35129ee041021b1" formatted="false">"送信待ち"</string>
+    <string name="text_f28461bb49c85647" formatted="false">"完成"</string>
+    <string name="text_28384d7afd2e4fa6" formatted="false">"失敗しました"</string>
+    <string name="text_6bdb4435095e5d28" formatted="false">"保存中…"</string>
+    <string name="text_98bf23eaa25755d3" formatted="false">"処理済み {0}/{1} 件"</string>
+    <string name="text_7a8c946f6070b30c" formatted="false">"失敗 {0} 件"</string>
+    <string name="text_f19f31f1b0abe41d" formatted="false">"仮想マウスのポインタを固定"</string>
+    <string name="text_0650ffea68a34cf3" formatted="false">"ポインタを固定"</string>
+    <string name="text_b6cd8dc78a0aa7dd" formatted="false">"ポインタに追従"</string>
+    <string name="text_2e567e3045bf92aa" formatted="false">"スクロール方向を反転"</string>
+    <string name="text_c7b97577fad7a3bd" formatted="false">"デバイス ID と選択された保存されたアクセス パスワードは、Android キーストアを使用して暗号化されます。接続記録はローカルにのみ保存され、デバイスのバックアップには含まれません。セッション終了時に、アプリ内に一時保存されたリモートのクリップボードのテキストを消去します。アプリを終了した後もピクチャーインピクチャーまたは接続された通知でセッションを維持し、アプリまたは通知内で切断します。"</string>
+    <string name="text_e81c126513d33985" formatted="false">"スマートフォンの全画面セッションでは、オンにするとシステムで画面の向きをロックしていても端末に合わせて画面が回転します。オフにすると現在の向きに固定されます。"</string>
+    <string name="text_d2f8a08c376d2e9f" formatted="false">"マウスホイール"</string>
+    <string name="text_9ec9daaf1a540f60" formatted="false">"タップで中クリック、上下にスワイプでスクロール、長押ししてから動かすと中ボタンでドラッグします。"</string>
+    <string name="text_fadb1cd6229d3aee" formatted="false">"接続パスワードを編集"</string>
+    <string name="text_16626407276da961" formatted="false">"ロック解除パスワードを編集"</string>
+    <string name="text_4245a5c3538c7dd2" formatted="false">"1 ～ 6 個の文字 (A ～ Z、a ～ z) または数字 (0 ～ 9) を使用します。"</string>
+    <string name="text_cf5aed850da24113" formatted="false">"正確に 6 つの文字 (A ～ Z、a ～ z) または数字 (0 ～ 9) を使用してください。大文字と小文字を区別。"</string>
+    <string name="text_98874e2d43f106db" formatted="false">"このホスト名で「パスワードを記憶」を選んで接続し、デバイスを確認してください。"</string>
+    <string name="text_36e1671c92084544" formatted="false">"保存したパスワードでこの Windows アカウントのロックを解除しますか？"</string>
+    <string name="text_aeb20e126961be55" formatted="false">"保存できませんでした。システムの資格情報ストアを確認して再試行してください。"</string>
+    <string name="text_78d080e88e501132" formatted="false">"ロック解除用パスワードを使うには、次回の接続時に「パスワードの保存」を選択してください。"</string>
+    <string name="text_c82836c9ca9b3b38" formatted="false">"Ctrl+Alt+Enter またはフローティングボタンのタップでマウスを解放"</string>
+    <string name="text_8e12e4cc7831176f" formatted="false">"ゲーム用マウスを取得できませんでした"</string>
+    <string name="text_43de059481c7c684" formatted="false">"空のレイアウト"</string>
+    <string name="text_7345d127b36e33a0" formatted="false">"方向スティック"</string>
+    <string name="text_7be0d8216f325b13" formatted="false">"操作パーツを追加"</string>
+    <string name="text_df29d41a73d0a06d" formatted="false">"＋で操作パーツを追加、レイアウト名で切り替え"</string>
+    <string name="text_d536afe77907ed12" formatted="false">"編集バーの上下位置を切り替える"</string>
+    <string name="text_6b123c2fba3b96af" formatted="false">"閲覧専用モードです"</string>
+    <string name="text_2391171042ac2f97" formatted="false">"すべての操作端末が切断するとロックします"</string>
+    <string name="text_563e96f5c3806409" formatted="false">"ロックして切断"</string>
+    <string name="text_cb448b26e6e4220f" formatted="false">"他の操作端末がこのデバイスを使用中です"</string>
+    <string name="text_03a6c091cc4ad892" formatted="false">"画面ロックを要求中…"</string>
+    <string name="text_10da4d058869f01c" formatted="false">"画面をロックできませんでした。手動で画面をロックしてから切断してください。"</string>
+    <string name="text_7ed8f91d833e03eb" formatted="false">"強制リレー接続"</string>
+    <string name="text_46fb6889281c6f75" formatted="false">"操作端末"</string>
+    <string name="text_19e8822a72232927" formatted="false">"接続先端末"</string>
+    <string name="text_1a18594eba52255c" formatted="false">"捕獲方法"</string>
+    <string name="text_2ab3a057860d525f" formatted="false">"1 本指でタップすると左クリック、スライドでポインタ移動、長押しして動かすとドラッグできます。2 本指でタップすると右クリック、スライドでスクロール、ピンチでズームできます。拡大後は 3 本指で画面を移動できます。"</string>
+    <string name="text_330ea7cdc7670ecd" formatted="false">"このデバイスにコピー"</string>
+    <string name="text_c572d3ac29a35d0e" formatted="false">"このデバイスからペースト"</string>
+    <string name="text_e05216884f299694" formatted="false">"接続先に貼り付け"</string>
+    <string name="text_3c02b8f7027fc0eb" formatted="false">"クリップボードのテキストが 128 KiB を超えています"</string>
+    <string name="text_7f0fc27034b520a0" formatted="false">"リモートテキストをコピーしました"</string>
+    <string name="text_2cf2fd55b6881321" formatted="false">"リモートテキストがまだ受信されていません"</string>
+    <string name="text_22eedb0c11e246f8" formatted="false">"2本指でリモート画面をスクロールし、拡大中は3本指で画面を移動できます。"</string>
+    <string name="text_1bf57f669878ccd8" formatted="false">"リモートの Windows はロックされています"</string>
+    <string name="text_97fc2b6662998620" formatted="false">"Windows アカウントのパスワード"</string>
+    <string name="text_0ac54aad5a72790d" formatted="false">"Windows のサインイン画面で PIN を使う"</string>
+    <string name="text_5c1aeb0a14f91cb4" formatted="false">"このアカウントにパスワードはありません"</string>
+    <string name="text_81246e8192d8257f" formatted="false">"次回から自動でサインイン"</string>
+    <string name="text_70fba17fffb72f1a" formatted="false">"ロック解除"</string>
+    <string name="text_924b2fb6ad4b55d9" formatted="false">"Windows パスワードを送信できませんでした。"</string>
+    <string name="text_1ed6f914cf7c7f0d" formatted="false">"Windows アカウントのパスワードが拒否されました。このメッセージを閉じ、リモートのサインイン画面で再試行するか、PIN を選択してください。"</string>
+    <string name="text_6093cc0f76fa7643" formatted="false">"ローカルの資格情報ストアの Windows パスワードを更新できませんでした。"</string>
+    <string name="text_b11cda782c2e1622" formatted="false">"この端末に保存し、接続先のアカウントのロック解除に使います。"</string>
+    <string name="text_6da8ff97c7e512b0" formatted="false">"リモートのログイン画面でロック解除を完了してください。"</string>
+    <string name="text_4421bcd0ad937f6c" formatted="false">"読み込みに失敗しました。クリックして再試行してください"</string>
+    <string name="text_114d0f9ac6993d81" formatted="false">"リモートファイル"</string>
+    <string name="text_4673a23061656125" formatted="false">"ダウンロード"</string>
+    <string name="text_de7b72a3f8525fba" formatted="false">"ドライブ"</string>
+    <string name="text_963f3b5d1c4fa20a" formatted="false">"上へ"</string>
+    <string name="text_aee88743413144a2" formatted="false">"更新"</string>
+    <string name="text_8413b6cec2bea3f4" formatted="false">"空のフォルダ"</string>
+    <string name="text_6bff6a717a8c4fe8" formatted="false">"ホーム"</string>
+    <string name="text_163a0d24c50fcbf2" formatted="false">"リモートファイルを参照できません。パソコンから送信してください。"</string>
+    <string name="text_45f5dfb2c9262c74" formatted="false">"ダウンロードに失敗しました。再試行してください。"</string>
+    <string name="text_589de1433cbfdab4" formatted="false">"転送履歴"</string>
+    <string name="text_990f283d1b1d7b57" formatted="false">"転送履歴はありません"</string>
+    <string name="text_95d30bca39245514" formatted="false">"{0} 件を選択中"</string>
 </resources>
