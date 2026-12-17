@@ -3270,7 +3270,6 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (text.empty()) return false;
     return SDL_SetClipboardText(text.c_str());
   });
-  main->on_export_diagnostic_logs([this] { ExportDiagnosticLogs(); });
   main->on_export_diagnostic_logs([this, gallery_window] { ExportDiagnosticLogs(gallery_window); });
   main->on_dismiss_release_welcome([this] {
     ui_->main->set_release_welcome_open(false);
@@ -3424,7 +3423,7 @@ void GuiApplication::ApplyPendingConnect() {
   if (!ui_ || pending_connect_id_.empty()) return;
   // Consume before connecting: a failed attempt must not repeat on every tick.
   const std::string remote_id = std::exchange(pending_connect_id_, std::string{});
-  ConnectFromUi(remote_id);
+  ConnectFromUi(remote_id, false);
 }
 
 bool GuiApplication::SaveClipboardSyncSetting(bool enabled) {
@@ -6696,7 +6695,6 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
 #if _WIN32
   ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd(),
                                  view.session->remote_id_);
-  ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd());
   ConfigureWindowsFileDrop(stream->window().win32_hwnd(), view.windows_file_drop);
   ConfigureWindowsWindowIcons(stream->window().win32_hwnd());
 #elif defined(__APPLE__)
@@ -7045,13 +7043,14 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   const auto mode = props->traversal_mode_.load();
   const bool direct = mode == MiniRtcTraversalP2P &&
                       status == MiniRtcConnectionConnected;
+  // Upstream shows the relay transport in brackets; keep that.
   const std::string connection_mode_text = mode == MiniRtcTraversalP2P
       ? localization::connection_mode_direct[localization_language_index_]
       : mode == MiniRtcTraversalRelay
-          ? localization::connection_mode_relay[localization_language_index_] : "—";
-  stream->set_stats_connection_mode(UiText(connection_mode_text));
           ? localization::connection_mode_relay[localization_language_index_] +
-                (net.relay_protocol[0] ? " (" + std::string(net.relay_protocol) + ")" : "") : "—"));
+                (net.relay_protocol[0] ? " (" + std::string(net.relay_protocol) + ")" : "")
+          : "—";
+  stream->set_stats_connection_mode(UiText(connection_mode_text));
   stream->set_stats_local_endpoint(UiText(direct ? net.local_endpoint : ""));
   std::string remote_endpoint = direct ? net.remote_endpoint : "";
   const auto& session = props->lan_session_;
